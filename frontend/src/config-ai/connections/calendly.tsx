@@ -249,6 +249,7 @@ const REASONS = {
   CALENDAR: 'conflit avec un calendrier connecté',
   DAYMAX: 'limite quotidienne atteinte',
   HOLIDAY: 'jour férié',
+  RANGE: 'créneaux hors période de réservation',
 }
 
 function bookingSummary(report: BookingReport): string {
@@ -314,7 +315,9 @@ function BookingCheck({ link, edit, saving }: { link: string; edit: (url: string
             <div>
               <p>{bookingSummary(report)}</p>
               {report.reasons.length > 0 && <p>Calendly signale un blocage ({report.reasons.map((key) => REASONS[key]).join(', ')}).</p>}
-              {report.status === 'empty' && (
+              {report.reasons.includes('RANGE') ? (
+                <p>Dans Calendly, ouvrez le type de rendez-vous puis Disponibilité &gt; Plage de dates. Étendez la période de réservation aux dates souhaitées.</p>
+              ) : report.status === 'empty' && (
                 <p>Dans Calendly, vérifiez la période de réservation, les horaires ouverts et les conflits avec les calendriers connectés, dont Google Agenda.</p>
               )}
               {/[?&](month|date)=/.test(link) && (

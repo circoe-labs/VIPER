@@ -99,7 +99,7 @@ describe('Calendly connection', () => {
           status: link === url ? 'available' : 'empty',
           choices: [{ name: 'Échange', url }],
           first: link === url ? `${start}T09:00:00Z` : null, count: link === url ? 1 : 0,
-          unavailable: 1, reasons: ['CALENDAR'],
+          unavailable: 1, reasons: link === url ? ['CALENDAR'] : ['CALENDAR', 'RANGE'],
         },
       }),
     })
@@ -110,8 +110,11 @@ describe('Calendly connection', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Vérifier les créneaux' }))
     expect(await dialog.findByText(/Aucun créneau disponible/)).toBeInTheDocument()
     expect(dialog.getByText(/conflit avec un calendrier connecté/)).toBeInTheDocument()
+    expect(dialog.getByText(/créneaux hors période de réservation/)).toBeInTheDocument()
+    expect(dialog.getByText(/Disponibilité > Plage de dates/)).toBeInTheDocument()
     await userEvent.selectOptions(dialog.getByRole('combobox', { name: 'Liens actifs du compte' }), url)
     expect(await dialog.findByText(/1 créneau disponible.*3 janvier 2040/)).toBeInTheDocument()
+    expect(dialog.queryByText(/Disponibilité > Plage de dates/)).not.toBeInTheDocument()
     expect(api.puts).toHaveLength(0)
     fireEvent.change(day, { target: { value: '2040-02-01' } })
     expect(dialog.queryByText(/1 créneau disponible/)).not.toBeInTheDocument()

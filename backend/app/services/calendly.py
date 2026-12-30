@@ -253,6 +253,7 @@ class CalendlyClient:
                         "CALENDAR",
                         "DAYMAX",
                         "HOLIDAY",
+                        "RANGE",
                     ):
                         reasons.add(reason["code"])
         return BookingReport(

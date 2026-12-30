@@ -200,13 +200,18 @@ def test_booking_week_checks_only_authorized_event_types(
         {
             "status": "unavailable",
             "start_time": iso(starts),
-            "unavailability_reasons": [{"code": "CALENDAR"}, {"code": "DAYMAX"}],
+            "unavailability_reasons": [
+                {"code": "CALENDAR"},
+                {"code": "DAYMAX"},
+                {"code": "RANGE"},
+                {"code": "UNKNOWN"},
+            ],
         }
     ]
     body["link"] = page + "/?month=2026-11"
     empty = ok(client.post(BOOKING, json=body))["report"]
     assert empty["status"] == "empty" and empty["count"] == 0
-    assert empty["unavailable"] == 1 and empty["reasons"] == ["CALENDAR", "DAYMAX"]
+    assert empty["unavailable"] == 1 and empty["reasons"] == ["CALENDAR", "DAYMAX", "RANGE"]
     assert configured.calls[-1].url.params["include_unavailable"] == "true"
     configured.member = True
     first = starts + timedelta(hours=1)

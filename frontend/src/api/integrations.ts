@@ -125,7 +125,7 @@ export interface BookingReport {
   count: number
   first: string | null
   unavailable: number
-  reasons: ('CALENDAR' | 'DAYMAX' | 'HOLIDAY')[]
+  reasons: ('CALENDAR' | 'DAYMAX' | 'HOLIDAY' | 'RANGE')[]
 }
 
 export interface BookingResult {
