@@ -55,6 +55,7 @@ function people() {
         email_state: 'unverified',
         tracking_status: 'neutral',
         cohort_code: 'S36',
+        contact_status: 'contacted',
         sent_count: 2,
         level: 'r1_sent',
         next_step: 'r2',
@@ -274,21 +275,21 @@ describe('Prospection page', () => {
     const { router } = renderApp('/prospection?entity=company')
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Trier par' }), 'Date d’ajout')
     expect(router.state.location.search).toBe('?entity=company&sort=created')
-    await waitFor(() => { expect(api.fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/companies?') && String(url).includes('sort=created'))).toBe(true) })
+    await waitFor(() => { expect(api.fetchMock.mock.calls.some(([url]) => url.startsWith('/api/companies?') && url.includes('sort=created'))).toBe(true) })
   })
 
   it('still opens a segment linked from Home, as a chip, and a quick filter replaces it', async () => {
     const api = stubProspectionApi({ prospects: people() })
     const { router } = renderApp('/prospection?segment=due')
 
-    expect(await chips().findByText('Échus')).toBeVisible()
-    expect(lastParams(api.requests, PROSPECTS).get('segment')).toBe('due')
+    expect(await chips().findByText('À contacter')).toBeVisible()
+    expect(lastParams(api.requests, PROSPECTS).get('segment')).toBe('to_contact')
 
     await openFilters()
     await userEvent.click(choice('Statut du prospect', 'Incomplet'))
     await apply()
 
-    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({ segment: 'due', review: 'incomplete' })
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({ segment: 'to_contact', review: 'incomplete' })
   })
 
   it('searches: chips and list follow the same criteria, kept in the URL', async () => {
@@ -350,12 +351,8 @@ describe('Prospection page', () => {
     expect(within(jean).getByText(/e-mail invalide/)).toBeInTheDocument()
     expect(within(jean).getByText('jean@exemple.example')).toBeInTheDocument()
     expect(within(jean).getByText('Adresse invalide')).toBeInTheDocument()
-    // « En séquence »: the cohort and the level, no state badge; due, so « Échu » with the step since when.
-    expect(within(jean).getByText('S37')).toBeInTheDocument()
-    expect(within(jean).getByText('Contact à envoyer')).toBeInTheDocument()
-    expect(jean.textContent).not.toMatch(/État :|Semaine \d|W37/)
-    expect(within(jean).getByText('Échu')).toBeInTheDocument()
-    expect(jean).toHaveTextContent('Contact à envoyer depuis le 7 sept. 2026')
+    expect(within(jean).getByText('À contacter')).toBeInTheDocument()
+    expect(jean).not.toHaveTextContent(/Échu|à envoyer|S37/)
     expect(jean).toHaveTextContent('Référent : Camille Référente')
 
     expect(within(claire).getByText('Ne pas contacter')).toBeInTheDocument()
@@ -363,14 +360,12 @@ describe('Prospection page', () => {
     expect(within(claire).getByText(/Manque : e-mail absent/)).toBeInTheDocument()
     expect(within(claire).getByText('Pas d’e-mail principal')).toBeInTheDocument()
     expect(claire).toHaveTextContent('Rôle non renseigné')
-    expect(within(claire).getByText('Sans semaine de contact')).toBeInTheDocument()
+    expect(claire).not.toHaveTextContent('À contacter')
 
     expect(within(luc).getByText(/Manque : e-mail non vérifié/)).toBeInTheDocument()
     expect(within(luc).getByText('Adresse non vérifiée')).toBeInTheDocument()
-    // The level reached by the real sends and the next step, not yet due.
-    expect(within(luc).getByText('R1 envoyée')).toBeInTheDocument()
-    expect(luc).toHaveTextContent('R2 à envoyer le 14 sept. 2026')
-    expect(luc).not.toHaveTextContent('Échu')
+    expect(within(luc).getByText('Déjà contacté')).toBeInTheDocument()
+    expect(luc).not.toHaveTextContent(/R1|R2|à envoyer|Échu/)
     // Every status badge carries a glyph next to its text.
     for (const badge of [jean, claire, luc].flatMap((row) => [...row.querySelectorAll('.badge:not(.badge--tag)')])) {
       expect(badge.querySelector('svg')).not.toBeNull()
@@ -383,7 +378,7 @@ describe('Prospection page', () => {
       prospects: [
         prospect('Odile', 'Horscampagne', { cohort_code: 'S0', level: 'contact_pending' }),
         prospect('Denis', 'Defaillant', { cohort_code: 'S37', level: 'contact_sent', tracking_status: 'disqualified' }),
-        prospect('Fanny', 'Finie', { cohort_code: 'S37', level: 'finished', finished: true }),
+        prospect('Fanny', 'Finie', { cohort_code: 'S37', level: 'finished', finished: true, contact_status: 'contacted' }),
         prospect('Emma', 'Erreur', { cohort_code: 'S39', level: 'contact_sent', email_error: true }),
       ],
     })
@@ -395,7 +390,7 @@ describe('Prospection page', () => {
     // S0 is not in a campaign: no level shown.
     expect(odile).not.toHaveTextContent('Contact à envoyer')
     expect(within(denis).getByText('Défaillant')).toBeInTheDocument()
-    expect(within(fanny).getByText('Relance terminée')).toBeInTheDocument()
+    expect(within(fanny).getByText('Déjà contacté')).toBeInTheDocument()
     expect(within(emma).getByText('Mail invalide')).toBeInTheDocument()
   })
 
@@ -406,7 +401,6 @@ describe('Prospection page', () => {
     await openFilters()
     const states = within(screen.getByRole('group', { name: 'État commercial' }))
     expect(states.getAllByRole('button').map((button) => button.textContent)).toEqual([
-      'En séquence',
       'Réponse reçue',
       'RDV pris',
       'Non intéressé',

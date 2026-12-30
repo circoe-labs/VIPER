@@ -9,13 +9,12 @@ import { SendBadge, SendLines } from '../contact/SendStatus'
 import { IdentityBadge } from '../identity/IdentityDoubt'
 import { LifecycleBadge } from '../lifecycle/LifecycleBadge'
 import { useLifecycleMenu } from '../lifecycle/useLifecycleMenu'
-import { CohortBadge, DueBadge, EmailErrorBadge, LevelBadge, StateBadge } from './ContactBadges'
+import { CohortBadge, ContactStatusBadge, EmailErrorBadge, StateBadge } from './ContactBadges'
 import {
   civilityLabel,
   formatDay,
   formatPhone,
   personName,
-  stepLabel,
 } from './labels'
 
 interface ProspectListProps {
@@ -143,37 +142,21 @@ function EmailLine({ row }: { row: ProspectRow }) {
   )
 }
 
-// The step to send next and when (derived from the cohort and the real sends): « R1 à envoyer depuis le 14 sept. »
-// once due, « … le 21 sept. » before.
-function nextSend(row: ProspectRow): string | null {
-  if (!row.next_due_at || !row.next_step) return null
-  const state = row.send?.step === row.next_step ? row.send.state : null
-  // Scheduled: the effective date is said instead (`SendLines`). Missed: the due date is only theoretical.
-  if (state === 'scheduled' || state === 'unconfirmed') return null
-  if (state) return `Échéance théorique : ${formatDay(row.next_due_at)}`
-  return `${stepLabel(row.next_step)} à envoyer ${row.due ? 'depuis le' : 'le'} ${formatDay(row.next_due_at)}`
-}
-
-// The contact follow-up: the cohort (or « Sans campagne »), the level reached by the real sends, the commercial state
-// (none while « En séquence ») and what takes the person out of the automatic actions, then the next send, the dates
-// and the referent (sequences rework D1-D9).
+// Actual sends and decisions only. A blocked person keeps the reason for the exclusion.
 function Tracking({ row }: { row: ProspectRow }) {
-  const inCampaign = row.cohort_code !== null && row.cohort_code !== 'S0'
-  const next = nextSend(row)
+  const scheduled = row.send?.state === 'scheduled' ? row.send : null
+  const excluded = row.cohort_code === 'S0' || row.block || row.review === 'ignored' || row.tracking_status === 'disqualified' || row.contactability_status === 'do_not_contact'
   return (
     <>
       <span className="prospect-row__stage">
-        <CohortBadge code={row.cohort_code} />
-        {/* Someone out of prospecting has nothing « à envoyer ». */}
-        {inCampaign && !(row.block && row.sent_count === 0) && <LevelBadge level={row.level} />}
+        {row.cohort_code === 'S0' && <CohortBadge code="S0" />}
+        {!excluded && <ContactStatusBadge status={row.contact_status ?? 'to_contact'} />}
         <StateBadge status={row.tracking_status} />
         {row.email_error && <EmailErrorBadge />}
         {row.identity_doubt && <IdentityBadge doubt={row.identity_doubt} />}
-        {row.send && <SendBadge send={row.send} />}
-        {row.due && <DueBadge />}
+        {scheduled && <SendBadge send={scheduled} />}
       </span>
-      {row.send && <SendLines send={row.send} />}
-      {next && <span>{next}</span>}
+      {scheduled && <SendLines send={scheduled} />}
       {row.response_received_at && <span>Réponse le {formatDay(row.response_received_at)}</span>}
       {row.appointment_at && <span>Rendez-vous le {formatDay(row.appointment_at)}</span>}
       {row.referent_name && <span className="prospect-row__muted">Référent : {row.referent_name}</span>}

@@ -8,6 +8,22 @@ those belong to prospects (Task 15) or are out of scope for V1.
 Decisions: I-37, I-38, I-39, I-70, I-71 in the decision log. Schema: `companies`, `establishments`,
 `company_activity_categories` in [data-model.md](../architecture/data-model.md).
 
+## Classification (December 2026)
+
+Migration 0068 adds an optional `companies.naf_code` (e.g. `5229b` normalizes to `52.29B`)
+and six editable activity suggestions. A conflicting label or slug is preserved. The editor offers
+one-click choices using active categories, never replacing an existing classification. A freight
+intermediary may be a *Transitaire* or a *Commissionnaire de transport*, so the person chooses.
+Freight transport, storage and manufacturing codes suggest *Transporteur*, *Entrepôt* and
+*Industriel*. Other codes offer *Autres activités*. Format checking does not certify registration.
+
+Classification references include INSEE’s [NAF rév. 2, 52.29B](https://www.insee.fr/fr/metadonnees/nafr2/sousClasse/52.29B),
+[49.41](https://www.insee.fr/fr/metadonnees/nafr2/classe/49.41),
+[52.10B](https://www.insee.fr/fr/metadonnees/nafr2/sousClasse/52.10b)
+and [NAF 2025 structure](https://www.insee.fr/fr/statistiques/fichier/8181066/Structure%20NAF%202025%20Maj%202026-10.pdf#page=16).
+The mapping in `frontend/src/companies/nafSuggestions.ts` is a suggestion for this business
+workflow, not a complete NAF classification.
+
 ## Entry points
 
 | Where | How |

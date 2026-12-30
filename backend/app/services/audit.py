@@ -89,6 +89,7 @@ class AuditAction(StrEnum):
     """Actions with a meaning of their own. Every audited entity also has the generic
     `<entity_type>.created|updated|deleted` (see `lifecycle_action`). Extend sparingly."""
 
+    INFOMANIAK_IMPORTED = "infomaniak_send.imported"
     WAREHOUSE_DRAFT_CREATED = "warehouse_draft.created"
     WAREHOUSE_DRAFT_UPDATED = "warehouse_draft.updated"
     WAREHOUSE_DRAFT_VALIDATED = "warehouse_draft.validated"
@@ -273,6 +274,10 @@ AUDITED_ENTITIES: dict[type[Any], AuditedEntity] = {
 }
 ENTITY_ORDER = {model: position for position, model in enumerate(AUDITED_ENTITIES)}
 NOT_AUDITED_TABLES = {
+    "infomaniak_sends": "Explicit infomaniak_send.imported event, identifiers only.",
+    "warehouse_drafts": "legacy mails; the services record explicit warehouse_draft.* events "
+    "without copying the recipients or contents into the journal",
+    "prospect_score_assessments": "immutable assessment history with actor, provenance and date",
     "warehouse_people": "link of a listing entry to its prospect; the service writes the explicit "
     "`warehouse.person_linked` event (ids only, no name)",
     "email_identity_confirmations": "the service writes the explicit `email_identity.*` "

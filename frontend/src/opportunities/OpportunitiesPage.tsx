@@ -67,7 +67,7 @@ export function OpportunitiesPage() {
     <p className="opportunities__notice">Informations fournies le 9 novembre 2026. Les besoins sont des hypothèses ; les scores et les signaux sont repris tels que communiqués. Les liens des sources n’ont pas été fournis.</p>
     <div className="opportunities__list">
       {opportunities.map((item) => <article className="opportunity" key={item.company}>
-        <header className="opportunity__header"><div><h2>{item.company}</h2><p>{item.location}</p></div><span className="opportunity__score" aria-label={`Score ${item.score} sur 100`}>{item.score}<small> / 100</small></span></header>
+        <header className="opportunity__header"><div><h2>{item.company}</h2><p>{item.location}</p></div><span className="opportunity__score" aria-label={`Score ${String(item.score)} sur 100`}>{item.score}<small> / 100</small></span></header>
         <dl className="opportunity__details">
           <div className="opportunity__signal"><dt>Signal communiqué</dt><dd>{item.signal}<span className="opportunity__sources">Sources citées : {item.sources}. Lien non fourni.</span></dd></div>
           <div><dt>Besoin supposé</dt><dd>{item.need}</dd></div>

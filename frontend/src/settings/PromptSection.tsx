@@ -45,7 +45,7 @@ const CONTACT_PROMPT: PromptCopy = {
   card: 'Écrire un mail',
   icon: MailIcon,
   title: 'Tâche donnée à l’IA',
-  subtitle: 'Donné à l’IA avant chaque rédaction d’un mail (Contact, R1, R2)',
+  subtitle: 'Donné à l’IA avant chaque rédaction d’un mail ou d’une relance',
   sentence:
     'Expliquez à l’IA sa tâche : qui elle est, à qui elle écrit et pourquoi. Elle le reçoit toujours en premier, suivi de règles non modifiables (n’utiliser que les faits connus, format du mail, lien de rendez-vous) et de la fiche du client.',
   label: 'Prompt initial',

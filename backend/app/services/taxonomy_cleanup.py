@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import delete, exists, func, insert, literal, select, update
+from sqlalchemy import CursorResult, delete, exists, func, insert, literal, select, update
 from sqlalchemy.orm import Session
 
 from app.core.actor import ActorContext
@@ -149,7 +149,7 @@ def _checked_groups(answer: dict[str, Any], members: dict[uuid.UUID, Member]) ->
 
 # --- apply ---------------------------------------------------------------------------------------
 
-MODELS = {
+MODELS: dict[Taxonomy, repository.TaxonomyModel] = {
     Taxonomy.ROLE: Role,
     Taxonomy.ACTIVITY_CATEGORY: ActivityCategory,
     Taxonomy.COMMERCIAL_SEGMENT: CommercialSegment,
@@ -235,15 +235,19 @@ def _move_references(
 ) -> int:
     """Point everything that referenced `source` at `target`; returns how many rows moved."""
     if taxonomy is Taxonomy.ROLE:
-        return session.execute(
+        result = session.execute(
             update(Prospect).where(Prospect.role_id == source).values(role_id=target)
-        ).rowcount
+        )
+        assert isinstance(result, CursorResult)
+        return result.rowcount
     if taxonomy is Taxonomy.COMMERCIAL_SEGMENT:
-        return session.execute(
+        result = session.execute(
             update(Company)
             .where(Company.commercial_segment_id == source)
             .values(commercial_segment_id=target)
-        ).rowcount
+        )
+        assert isinstance(result, CursorResult)
+        return result.rowcount
     links = company_activity_categories
     already = links.alias("already")
     # A company that already has the target keeps one link; the others move to it.

@@ -55,15 +55,15 @@ describe('Prospect editor — role and contact tracking', () => {
     const api = await open({ tracking: trackingDetail({ status: 'response_received' }) })
     const state = within(section()).getByRole('combobox', { name: 'État commercial' })
     expect(within(state).getAllByRole('option').map((option) => option.textContent)).toEqual([
-      'En séquence',
+      'Sans retour',
       'Réponse reçue',
       'RDV pris',
       'Non intéressé',
       'Ignoré',
     ])
 
-    await userEvent.selectOptions(state, 'En séquence')
-    expect(state).toHaveAccessibleDescription('La séquence reprend là où elle s’était arrêtée (le niveau est conservé).')
+    await userEvent.selectOptions(state, 'Sans retour')
+    expect(state).toHaveAccessibleDescription('Vous pourrez à nouveau préparer des messages.')
     await save()
     expect(savedTracking(api)).toEqual({
       status: 'neutral',

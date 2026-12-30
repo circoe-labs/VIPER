@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 function mailTab(page: Page, step: string) {
-  return page.getByRole('tablist', { name: 'Étapes de la séquence' }).getByRole('tab', { name: new RegExp(`^${step}`) })
+  return page.getByRole('tablist', { name: 'Messages et relances facultatives' }).getByRole('tab', { name: new RegExp(`^${step}`) })
 }
 
 // « Paramètres avancés » of the AI drafting: the extra instructions, typed in the dialog, which is then closed.
@@ -45,7 +45,7 @@ async function captureBoth(page: Page, name: string, widths: number[]) {
   for (const theme of ['dark', 'light'] as const) {
     await useTheme(page, theme)
     await page.reload()
-    await expect(page.getByRole('tablist', { name: 'Étapes de la séquence' })).toBeVisible()
+    await expect(page.getByRole('tablist', { name: 'Messages et relances facultatives' })).toBeVisible()
     for (const width of widths) {
       await page.setViewportSize({ width, height: 1250 })
       await page.screenshot({ path: `${SCREENSHOTS}/${name}-${theme}-${String(width)}.png`, animations: 'disabled' })
@@ -56,7 +56,7 @@ async function captureBoth(page: Page, name: string, widths: number[]) {
   await useTheme(page, 'dark')
   await page.reload()
   await page.setViewportSize({ width: 1440, height: 900 })
-  await expect(page.getByRole('tablist', { name: 'Étapes de la séquence' })).toBeVisible()
+  await expect(page.getByRole('tablist', { name: 'Messages et relances facultatives' })).toBeVisible()
 }
 
 async function confirm(page: Page, title: RegExp, button: string | RegExp) {
@@ -162,13 +162,13 @@ test('operator flow: draft, validate, schedule, unschedule, edit back to draft, 
 
   // Back to the list: the workbench closes.
   await page.getByRole('button', { name: 'Retour à la liste' }).click()
-  await expect(page.getByRole('tablist', { name: 'Étapes de la séquence' })).toBeHidden()
+  await expect(page.getByRole('tablist', { name: 'Messages et relances facultatives' })).toBeHidden()
   // « Retour à la liste » went back to the list's entry: going forward reopens the workbench, not Back.
   await page.goForward()
-  await expect(page.getByRole('tablist', { name: 'Étapes de la séquence' })).toBeVisible()
+  await expect(page.getByRole('tablist', { name: 'Messages et relances facultatives' })).toBeVisible()
 })
 
-test('unsaved text asks before leaving the prospect', async ({ page }) => {
+test('a draft is autosaved and leaving with a pending commercial outcome asks for confirmation', async ({ page }) => {
   const suffix = uniqueSuffix()
   const tag = `CG2E${suffix}`
   const { id } = await createContactProspect(page, tag, {
@@ -177,18 +177,22 @@ test('unsaved text asks before leaving the prospect', async ({ page }) => {
     last_name: `Garde${suffix}`,
     email: `noe.${suffix}@contact-e2e.example`,
   })
-  await page.goto(`/contact?q=${tag}&prospect=${id}`)
-  await page.getByRole('textbox', { name: 'Objet' }).fill('Brouillon non enregistré')
-  // Switching tabs keeps the text (marked unsaved); leaving the prospect asks.
-  await mailTab(page, 'R1').click()
-  await expect(mailTab(page, 'Contact')).toContainText('modifications non enregistrées')
-  await mailTab(page, 'Contact').click()
-  await expect(page.getByRole('textbox', { name: 'Objet' })).toHaveValue('Brouillon non enregistré')
+  await page.goto(`/contact?view=to_contact&q=${tag}&prospect=${id}`)
+  const subject = page.getByRole('textbox', { name: 'Objet' })
+  await expect(subject).toHaveValue(/^Agents IA pour /)
+  await subject.fill('Mon brouillon')
+  await page.getByRole('textbox', { name: 'Corps' }).focus()
+  await expect(page.getByRole('button', { name: /^Enregistré à / })).toBeVisible()
+  await page.reload()
+  await expect(subject).toHaveValue('Mon brouillon')
+  const outcome = page.getByRole('combobox', { name: 'État commercial' })
+  await outcome.selectOption('response_received')
   await page.getByRole('button', { name: 'Retour à la liste' }).click()
   const guard = page.getByRole('dialog', { name: 'Modifications non enregistrées' })
   await expect(guard).toBeVisible()
   await guard.getByRole('button', { name: 'Rester sur ce prospect' }).click()
-  await expect(page.getByRole('textbox', { name: 'Objet' })).toHaveValue('Brouillon non enregistré')
+  await expect(subject).toHaveValue('Mon brouillon')
+  await expect(outcome).toHaveValue('response_received')
   await page.getByRole('button', { name: 'Retour à la liste' }).click()
   await guard.getByRole('button', { name: 'Quitter sans enregistrer' }).click()
   await expect(page.getByRole('list', { name: 'Prospects à contacter' })).toBeVisible()
@@ -201,7 +205,7 @@ for (const theme of ['dark', 'light'] as const) {
     await createContactProspect(page, tag, { civility: 'ms', first_name: 'Maëlle', last_name: `Liste${suffix}`, email: `maelle.${suffix}@contact-e2e.example` })
     await createContactProspect(page, `${tag}B`, { civility: 'mr', first_name: 'Hugo', last_name: `Liste${suffix}`, email: `hugo.${suffix}@contact-e2e.example` })
     await useTheme(page, theme)
-    await page.goto(`/contact?q=Liste${suffix}`)
+    await page.goto(`/contact?view=to_contact&q=Liste${suffix}`)
     await expect(page.getByRole('list', { name: 'Prospects à contacter' }).getByRole('listitem')).toHaveCount(2)
     for (const width of [1440, 1280]) {
       await page.setViewportSize({ width, height: 900 })
@@ -218,15 +222,14 @@ test('AI drafting: generate with a « consigne », regenerate after validation, 
   const tag = `CA2E${suffix}`
   const email = `ines.${suffix}@contact-e2e.example`
   const { id, company } = await createContactProspect(page, tag, { civility: 'ms', first_name: 'Inès', last_name: `Redac${suffix}`, email })
-  await page.goto(`/contact?q=${tag}&prospect=${id}`)
+  await page.goto(`/contact?view=to_contact&q=${tag}&prospect=${id}`)
 
-  // The step to send next is drafted on arrival; the person then regenerates it with an instruction (confirmed first).
+  // Regenerating a draft keeps its versions. Only a validated message requires confirmation.
   await expect(page.getByRole('textbox', { name: 'Objet' })).toHaveValue(`Agents IA pour ${company}`)
   const generate = page.getByRole('button', { name: 'Régénérer avec l’IA' })
   await expect(generate).toBeEnabled()
   await setInstruction(page, 'Plus court')
   await generate.click()
-  await page.getByRole('dialog', { name: 'Régénérer le message Contact ?' }).getByRole('button', { name: 'Remplacer par la proposition' }).click()
 
   await expect(page.getByRole('textbox', { name: 'Objet' })).toHaveValue(`Agents IA pour ${company}`)
   const body = page.getByRole('textbox', { name: 'Corps' })
@@ -290,7 +293,6 @@ test('AI drafting: generate with a « consigne », regenerate after validation, 
   const saved = await body.inputValue()
   await setInstruction(page, 'FAKE_AI_FAIL')
   await page.getByRole('button', { name: 'Régénérer avec l’IA' }).click()
-  await page.getByRole('dialog', { name: 'Régénérer le message Contact ?' }).getByRole('button', { name: 'Remplacer par la proposition' }).click()
   await expect(page.getByRole('alert')).toContainText('Le service d’IA a échoué ou est injoignable. Rien n’a été modifié')
   await expect(body).toHaveValue(saved)
 })

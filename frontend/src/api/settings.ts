@@ -73,6 +73,9 @@ export interface SettingsRefusal {
     | 'not_found'
     | 'conflict'
     | 'do_not_contact'
+    | 'sent_history'
+    | 'pending_dispatch'
+    | 'warehouse_attached'
     | 'ignored_is_terminal'
     | 'human_actor_required'
     // The signed-in person's role does not allow it (e.g. granting an MCP capability beyond it).

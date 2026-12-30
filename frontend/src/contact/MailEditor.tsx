@@ -63,6 +63,7 @@ export function forgetAutoDrafts() {
 }
 
 interface MailEditorProps {
+  allowInitialDraft: boolean
   // The workbench's « Précédent » / « Suivant », on the action bar's row.
   navigation?: ReactNode
   step: MessageStep
@@ -123,6 +124,7 @@ const SIGNAL_TONES = { success: 'ok', warning: 'warning', danger: 'danger', info
 // asked about: it goes back to Brouillon (to validate again before any send) and a line above the subject says so, with
 // the send date it lost. A sent message is read-only; a closed sequence locks the editor with its reason.
 export function MailEditor({
+  allowInitialDraft,
   step,
   sequence,
   message,
@@ -215,10 +217,11 @@ export function MailEditor({
   const identityDoubts =
     status === 'sent' ? [] : (sequence.identity_doubts ?? []).filter((doubt) => shownRecipients.includes(doubt.address))
 
-  // Arriving on the step to send next with nothing written: the AI prepares the draft at once (once per prospect and
-  // step); the person only reads it and edits it by hand if needed.
+  // Only an untouched first contact is prepared on arrival. Follow-ups require an explicit request.
   const autoKey = `${sequence.sequence.prospect_id}:${step}`
   const wantsDraft =
+    allowInitialDraft &&
+    step === 'contact' &&
     actions.editable &&
     sequence.defaults.generation_available &&
     sequence.sequence.next_step === step &&

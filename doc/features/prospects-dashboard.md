@@ -1,4 +1,42 @@
-# Prospects dashboard (October 2026)
+# Prospection
+
+## December 2026 — filtering and group mail
+
+The main Prospection list now shows the two contact decisions and real scheduled sends.
+Its old deadline links open the current to-contact list. The legacy sequence fields remain in
+the API for historical consumers. The separate validated dashboard below retains its own scope.
+
+Repeat `region`, `department`, `city` and `postal_code` on all three lists. Values within a
+criterion are alternatives. All criteria must match one site. People use their company's
+establishments, warehouses use their own address. Regions are derived from French postal
+prefixes, including 20 for Corsica and three digits for overseas departments. A missing or
+unrecognized prefix never implies a region. City and exact job-title comparisons use the existing
+accent-insensitive label key. Prospects also accept repeated `job_title` and `contact_status`
+(`to_contact`, `contacted`) alongside roles, activity categories and primary-email states.
+Selections are URL-backed, individually removable and applied together.
+
+**Envoi groupé** uses `GET /api/prospection/selection?quantity=1…200` with the list filters and
+stable sort, independently of pagination. The server takes at most one person per primary
+address, requiring the existing `minimum_to_email` (verified primary without identity doubt,
+name, employer and role). It excludes held or ineligible people, non-neutral outcomes, email
+errors, S0, closed or exhausted sequences, mailboxes already scheduled and occupied steps. A
+shortfall is explicit. Recipients can be removed before preview.
+
+The template renders `{prenom}`, `{nom}`, `{entreprise}`, `{fonction}` and the optional
+`{lien_rdv}` from the configured booking URL in one pass. Preview is local. Only **Valider et
+programmer** submits the reviewed drafts, sender and explicit future date with time-zone offset
+to `POST /api/prospection/schedule`. A stale address, contact status, step or identity rejects
+the request. Group writes lock shared mailboxes and people in stable order. No existing draft is
+overwritten. If HumanGPT is enabled, each message goes through its own check outside the write
+transaction and commits individually, with an explicit progress count. Otherwise the request is
+atomic. The browser allows three minutes per request and warns when delivery is disabled.
+
+The existing Contact state machine records creation, validation and scheduling in the audit trail.
+Only explicit mail preparation can open a dated internal group for someone without a sequence.
+The dispatcher creates missing remote drafts at send time, re-checks invalid addresses and
+exclusions and records actual delivery confirmation. Scheduling does not mark a prospect contacted.
+
+## Validated prospects dashboard (October 2026)
 
 The original `/prospection` workspace has been restored (overview, review panels, original cards,
 cohort filters, import/export and the existing prospect editor). Its records are no longer subject

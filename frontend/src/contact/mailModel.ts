@@ -119,7 +119,7 @@ export interface SequenceContext {
   block?: Block | null
 }
 
-export const SEQUENCE_LIMIT_TEXT = 'Une séquence compte trois e-mails au plus (Contact, R1, R2)'
+export const SEQUENCE_LIMIT_TEXT = 'Ce groupe de messages est complet'
 
 // The facts of one step of a prospect's sequence.
 export function stepContext(sequence: MessageSequence, step: MessageStep): SequenceContext {
@@ -334,6 +334,7 @@ export function sendErrorLabel(code: string, latenessMinutes: number): string {
     send_not_confirmed:
       'envoi non confirmé, brouillon toujours présent dans Infomaniak : vérifiez les éléments envoyés de la boîte',
     send_missing_recipients: 'le message n’a aucun destinataire',
+    send_invalid_recipient: 'Une adresse a été signalée comme invalide. Corrigez-la avant de programmer à nouveau.',
     send_recipient_not_allowed:
       'un destinataire ne figure pas dans la liste d’adresses autorisées (Paramètres › Connexions › Envoi programmé)',
     send_previous_step_pending: 'le message précédent de la séquence n’est pas encore parti : il doit partir avant',
@@ -473,7 +474,7 @@ export function releaseAvailableAt(message: Message | null, claimTtlSeconds: num
 // `sequence_limit`.
 export function cancelReasonLabel(reason: string | null): string | null {
   if (reason === 'manual') return 'à la main'
-  if (reason === 'sequence_limit') return 'trois e-mails au plus : Contact, R1, R2'
+  if (reason === 'sequence_limit') return 'groupe de messages complet'
   if (reason === 'do_not_contact') return 'opposition « Ne pas contacter »'
   if (isBlock(reason)) return BLOCK_LABELS[reason].toLowerCase()
   const state = reason?.startsWith('prospect_state:') ? reason.slice('prospect_state:'.length) : null

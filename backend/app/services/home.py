@@ -43,8 +43,9 @@ from app.models.enums import (
 )
 from app.services import audit, eligibility, history, import_batches
 from app.services.audit import AuditSource
-from app.services.contact_dashboard import ContactClock, contacted_sql, overdue, to_send
+from app.services.contact_dashboard import ContactClock, overdue, to_send
 from app.services.contact_sequences import email_error_sql, next_due_at_sql
+from app.services.contact_status import CONTACT_DATES, contacted_sql
 from app.services.contact_workflow import (
     APPOINTMENT_CODES,
     CONTACT_ATTEMPT_CODES,
@@ -118,6 +119,7 @@ def dashboard_summary(session: Session, today: date) -> HomeDashboard:
             func.count(Prospect.id).filter(has_appointment()),
         )
         .select_from(Prospect)
+        .outerjoin(CONTACT_DATES, CONTACT_DATES.c.prospect_id == Prospect.id)
         .outerjoin(ContactTracking, ContactTracking.prospect_id == Prospect.id)
     )
     with whole_base_plan(session):
@@ -136,23 +138,40 @@ def dashboard_summary(session: Session, today: date) -> HomeDashboard:
     companies = session.scalar(select(func.count(Company.id)).where(*listed(Company))) or 0
     added = weekly_additions(session, week)
     new_prospects, new_companies, new_warehouses = (
-        added["prospects"], added["companies"], added["warehouses"],
+        added["prospects"],
+        added["companies"],
+        added["warehouses"],
     )
     # Contacts belong to warehouse records and have no individual creation timestamp.
     # Attribute their current number to the week their warehouse was created.
     weeks = [monday - timedelta(weeks=offset) for offset in range(1, -1, -1)]
     boundaries = [*weeks, monday + timedelta(days=7)]
-    prospect_counts = session.execute(select(*(
-        func.count(Prospect.id).filter(
-            Prospect.created_at >= start_of_day(start), Prospect.created_at < start_of_day(end),
-            *listed(Prospect),
-        ) for start, end in pairwise(boundaries)
-    ))).one()
-    warehouse_counts = session.execute(select(*(
-        func.coalesce(func.sum(func.jsonb_array_length(Warehouse.contacts)).filter(
-            Warehouse.created_at >= start_of_day(start), Warehouse.created_at < start_of_day(end)
-        ), 0) for start, end in pairwise(boundaries)
-    ))).one()
+    prospect_counts = session.execute(
+        select(
+            *(
+                func.count(Prospect.id).filter(
+                    Prospect.created_at >= start_of_day(start),
+                    Prospect.created_at < start_of_day(end),
+                    *listed(Prospect),
+                )
+                for start, end in pairwise(boundaries)
+            )
+        )
+    ).one()
+    warehouse_counts = session.execute(
+        select(
+            *(
+                func.coalesce(
+                    func.sum(func.jsonb_array_length(Warehouse.contacts)).filter(
+                        Warehouse.created_at >= start_of_day(start),
+                        Warehouse.created_at < start_of_day(end),
+                    ),
+                    0,
+                )
+                for start, end in pairwise(boundaries)
+            )
+        )
+    ).one()
     linked_counts = session.execute(
         select(
             *(
@@ -175,10 +194,21 @@ def dashboard_summary(session: Session, today: date) -> HomeDashboard:
     with whole_base_plan(session):
         weekly_contacts, weekly_appointments = weekly_recorded_firsts(session, week)
     return HomeDashboard(
-        prospects + warehouse_contacts, warehouse_contacts, companies, contacted, appointments, new_companies, new_prospects,
-        monday, sunday, trend, {
-            "prospects": new_prospects, "companies": new_companies,
-            "warehouses": new_warehouses, "contacts": weekly_contacts,
+        prospects + warehouse_contacts,
+        warehouse_contacts,
+        companies,
+        contacted,
+        appointments,
+        new_companies,
+        new_prospects,
+        monday,
+        sunday,
+        trend,
+        {
+            "prospects": new_prospects,
+            "companies": new_companies,
+            "warehouses": new_warehouses,
+            "contacts": weekly_contacts,
             "appointments": weekly_appointments,
         },
     )
@@ -230,9 +260,18 @@ def weekly_recorded_firsts(session: Session, week: BusinessWeek) -> tuple[int, i
     first_appointments = _firsts(_history_events(APPOINTMENT_CODES))
 
     def recorded(rows: Any) -> int:
-        return session.scalar(select(func.count()).select_from(rows).where(
-            rows.c.first == rows.c.recorded, rows.c.first >= week.start, rows.c.first < week.end
-        )) or 0
+        return (
+            session.scalar(
+                select(func.count())
+                .select_from(rows)
+                .where(
+                    rows.c.first == rows.c.recorded,
+                    rows.c.first >= week.start,
+                    rows.c.first < week.end,
+                )
+            )
+            or 0
+        )
 
     return recorded(first_contacts), recorded(first_appointments)
 
@@ -249,14 +288,16 @@ def weekly_recorded_firsts_series(
     )
     per_source = [
         session.execute(
-            select(*(
-                func.count().filter(
-                    rows.c.first == rows.c.recorded,
-                    rows.c.first >= week.start,
-                    rows.c.first < week.end,
+            select(
+                *(
+                    func.count().filter(
+                        rows.c.first == rows.c.recorded,
+                        rows.c.first >= week.start,
+                        rows.c.first < week.end,
+                    )
+                    for week in weeks
                 )
-                for week in weeks
-            )).select_from(rows)
+            ).select_from(rows)
         ).one()
         for rows in sources
     ]
@@ -349,7 +390,7 @@ class HomeSummary:
 
 
 def home_summary(session: Session, context: SegmentContext) -> HomeSummary:
-    counted = count_segments(session, ProspectFilters(), context)
+    counted = count_segments(session, ProspectFilters(), context, include_reviews=False)
     companies = session.execute(
         select(func.count()).select_from(Company).where(*listed(Company))
     ).scalar_one()

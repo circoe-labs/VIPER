@@ -137,13 +137,30 @@ describe('Agenda page', () => {
 
   it('says what the Calendly sync did', async () => {
     stubAgendaApi({
-      extra: { 'POST /api/agenda/sync': [200, { ok: true, code: null, created: 2, updated: 1, cancelled: 0 }] },
+      extra: { 'POST /api/agenda/sync': [200, { ok: true, code: null, read: 4, created: 2, updated: 1, cancelled: 0 }] },
     })
     renderApp('/agenda')
 
     await userEvent.click(await screen.findByRole('button', { name: 'Synchroniser avec Calendly' }))
 
-    expect(await screen.findByText('Calendly est à jour : 2 nouveaux, 1 mis à jour, 0 annulé.')).toBeInTheDocument()
+    expect(await screen.findByText('4 rendez-vous lus dans Calendly, 2 importés, 1 mis à jour, 0 annulé.')).toBeInTheDocument()
+  })
+
+  it('distinguishes an empty automatic import from an API failure', async () => {
+    stubAgendaApi({
+      extra: {
+        'GET /api/agenda/appointments': [200, {
+          items: [], last_sync_at: '2026-10-25T09:00:00+01:00',
+          automatic_sync: { ok: true, read: 0, created: 0, updated: 0, cancelled: 0 },
+        }],
+        'POST /api/agenda/sync': [200, { ok: false, code: 'calendly_unreachable', read: null }],
+      },
+    })
+    renderApp('/agenda')
+    expect(await screen.findByText(/Synchronisation automatique.*aucun rendez-vous/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Synchroniser avec Calendly' }))
+    expect(await screen.findByText(/Calendly est injoignable/)).toBeInTheDocument()
+    expect(screen.queryByText(/aucun rendez-vous sur les 30/)).not.toBeInTheDocument()
   })
 
   it('points to the connections when Calendly is not linked yet', async () => {
@@ -157,6 +174,6 @@ describe('Agenda page', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Synchroniser avec Calendly' }))
 
     expect(await screen.findByText(/Calendly n’est pas encore relié à VIPER/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Ouvrir les connexions' })).toHaveAttribute('href', '/config-ai/connections')
+    expect(screen.getByRole('link', { name: 'Ouvrir les connexions' })).toHaveAttribute('href', '/config-ai/connections?open=calendly')
   })
 })

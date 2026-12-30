@@ -2,31 +2,21 @@
 
 **Validation Interface for Prospecting, Execution & Revenue**
 
-VIPER est l’outil de prospection B2B de Circoe : une base de données de prospects (des personnes) et de leurs
-entreprises, tenue à jour à la main, avec un suivi de contact léger. La V1 remplace le classeur Excel historique
-sans en reprendre les confusions, et garde l’Excel comme format d’échange (import contrôlé, export normalisé).
+VIPER est l’outil de prospection B2B de CIRCOÉ. Il regroupe les prospects, les entreprises et les entrepôts, les messages et le suivi commercial.
 
-Ce que fait la V1 :
+## Au quotidien
 
-- **Accueil** — l’état de la base (vérifications, e-mails, opposition), l’activité de contact du mois face aux
-  objectifs, les prochaines actions et les dernières modifications ;
-- **Prospection** — des compteurs qui filtrent une liste de personnes lisible, un éditeur de prospect (vérification
-  explicite, adresses et téléphones, changement d’entreprise, opposition durable, « Enregistrer et suivant »), les
-  fiches **Entreprises**, l’**import Excel** (un **agent IA** lit les classeurs à la mise en page libre) avec revue (correction, exclusion, doublons) et l’**export Excel** ;
-- **Base de données** — un explorateur de tables (tri, filtres, modifications en attente puis enregistrées et
-  tracées) et une console SQL en lecture seule garantie par PostgreSQL ;
-- **Contact** — le travail de la semaine : compteurs (premier contact, relances, revues R2, RDV pris), liste, fiche
-  du prospect et séquence mail Contact / R1 / R2 (brouillon, rédaction IA facultative, validation humaine,
-  programmation, envoi par la CIRCOE Toolbox) — voir [contact.md](doc/features/contact.md) ;
-- **Paramètres** — rôles, catégories d’activité, segments commerciaux, référents internes et **Connexions**
-  (CIRCOE Toolbox).
+- **Accueil** affiche les indicateurs de la base, les rendez-vous et l’activité constatée. Les chiffres de la semaine décrivent les actions réalisées.
+- **Prospection** permet de combiner les fonctions, les secteurs, les zones géographiques, les statuts et la validité des adresses. Un code NAF ou APE peut suggérer une catégorie à confirmer. Les catégories existantes restent modifiables.
+- **Envoi groupé** se trouve dans Prospection. Choisissez la quantité, vérifiez les destinataires retenus, adaptez le modèle et prévisualisez les messages. Indiquez la date et l’heure avant de valider la programmation. [Fonctionnement des sélections](doc/features/prospects-dashboard.md)
+- **Contact → Suivi** recense les envois confirmés et ceux déclarés manuellement. Consultez le contenu disponible, filtrez les retours et regroupez les statistiques par jour, semaine ou mois. Les relances sont facultatives. [Suivi commercial](doc/features/contact.md)
+- **Agenda** reprend les rendez-vous Calendly. Dans **Config AI → Connexions**, vérifiez les créneaux proposés et le lien de prise de rendez-vous utilisé pour les prochains messages. [Connexions](doc/features/settings-connections.md)
+- **Base de données** fournit un explorateur et une console SQL en lecture seule. La suppression définitive dans les fiches demande confirmation. Si des liens ou un historique protégé empêchent la suppression, consultez [les règles de conservation](doc/features/prospecting-lifecycle.md).
+- **ChatGPT** peut créer ou modifier des fiches sans mission avec les autorisations du connecteur. La suppression nécessite un droit distinct, un aperçu et une confirmation. [Droits et outils du connecteur](doc/architecture/mcp-server.md#314-direct-changes-by-interactive-connectors)
 
-Les états de contact (Contacté, R1, R2, Réponse reçue, RDV pris, Failure, Ignoré) sont toujours choisis par un humain ;
-l’IA ne fait que rédiger des brouillons et rien ne part sans validation.
+Un changement manuel entre **À contacter** et **Déjà contacté** ne programme aucun message et laisse l’historique intact. Les exclusions restent indépendantes de ce choix. Une opposition survit aux réimports. La programmation seule ne vaut pas envoi.
 
-Chaque modification est tracée (qui, quand, depuis où) ; une opposition « Ne pas contacter » survit aux réimports.
-Un seul utilisateur authentifié pour le pilote. L’interface est en français ; le code et la documentation technique
-sont en anglais.
+Pour une mise à jour, appliquez les migrations avant de redémarrer le service et ses tâches de fond. Les connecteurs déjà autorisés conservent leurs droits actuels. Pour accorder les nouveaux droits d’écriture, renouvelez le consentement dans ChatGPT.
 
 ## Stack
 

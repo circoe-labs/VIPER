@@ -69,6 +69,7 @@ def test_create_user_stores_only_an_argon2id_hash(
     assert (code, output) == (0, "Created user nouvelle.pilote@example.com.\n")
     [user] = users(db_session)
     assert (user.email, user.display_name) == ("nouvelle.pilote@example.com", "Nouvelle Pilote")
+    assert user.password_hash is not None
     assert user.password_hash.startswith("$argon2id$")
     assert verify_password(user.password_hash, NEW_PASSWORD)
     assert NEW_PASSWORD not in user.password_hash + output
@@ -182,7 +183,7 @@ def test_provision_sql_reader_aligns_the_role_and_its_grants(
     assert output.startswith("Created role viper_sql_reader") or output.startswith(
         "Updated role viper_sql_reader"
     )
-    assert output.rstrip().endswith("SELECT on 24 exposed tables.")
+    assert output.rstrip().endswith(f"SELECT on {len(sql_reader.reader_grants())} exposed tables.")
 
 
 def databases_holding_the_provisioning_lock(engine: Engine) -> set[str]:

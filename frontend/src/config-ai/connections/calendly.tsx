@@ -1,26 +1,32 @@
 import { useState } from 'react'
 
+import { todayKey } from '../../agenda/dates'
 import {
+  type BookingReport,
   type CalendlyCheck,
   type Integrations,
+  useBookingCheck,
   useCalendlyEvents,
   useIntegrationsMutations,
 } from '../../api/integrations'
+import { useElapsed } from '../../lib/useElapsed'
 import { ResetHint, SaveButton, settingInfo, useCardForm, useCardSave } from '../../settings/IntegrationCards'
 import { saveRefusal, sourceText } from '../../settings/integrationsModel'
 import { type Feedback, FeedbackBanner } from '../../settings/shared'
 import { StatusBadge } from '../../ui/Badge'
 import { Button, IconButton } from '../../ui/Button'
-import { FieldFrame, TextField } from '../../ui/fields'
+import { FieldFrame, SelectField, TextField } from '../../ui/fields'
 import { AlertIcon, CheckCircleIcon, PlayIcon, RefreshIcon, TrashIcon } from '../../ui/icons'
 import { CalendlyLogo } from '../logos'
-import { type Connection, Pane, PaneActions } from './connection'
+import { type Connection, Pane, PaneActions, usePaneActive } from './connection'
 
 export const CALENDLY_FAILURES: Record<string, string> = {
   calendly_not_configured: 'Aucun jeton enregistré.',
   calendly_unauthorized: 'Calendly refuse ce jeton : il est faux, révoqué, ou son compte n’a pas accès à l’API.',
   calendly_rate_limited: 'Calendly limite temporairement les appels : réessayez dans quelques minutes.',
   calendly_unreachable: 'Calendly ne répond pas : réessayez dans un instant.',
+  calendly_invalid_response: 'Réponse Calendly illisible. Réessayez dans un instant.',
+  calendly_invalid_date: 'Choisissez aujourd’hui ou une date future.',
 }
 
 const failureText = (code: string | null) => CALENDLY_FAILURES[code ?? ''] ?? 'Calendly n’a pas pu être lu.'
@@ -185,7 +191,7 @@ function CalendlyBody({ data }: { data: Integrations }) {
             error={form.errors.contact_booking_url}
             disabled={card.saving}
             placeholder="https://calendly.com/…"
-            info={settingInfo(data, 'contact_booking_url', 'L’adresse de votre page Calendly que « Générer avec l’IA » recopie telle quelle dans les mails. Vide : aucun lien proposé.')}
+            info={settingInfo(data, 'contact_booking_url', 'Ce lien sera repris dans les prochains mails générés et à la place de {lien_rdv} dans les modèles. Les mails existants restent inchangés.')}
             hint={
               <ResetHint
                 data={data}
@@ -198,6 +204,18 @@ function CalendlyBody({ data }: { data: Integrations }) {
               form.edit('contact_booking_url', event.target.value)
             }}
           />
+          {token.set ? (
+            <BookingCheck
+              key={data.version}
+              link={form.value('contact_booking_url')}
+              edit={(link) => { form.edit('contact_booking_url', link) }}
+              saving={card.saving}
+            />
+          ) : (
+            <p className="settings-connection__note">
+              Pour vérifier les créneaux, enregistrez le jeton Calendly dans l’onglet Connexion.
+            </p>
+          )}
         </div>
         <PaneActions>
           <SaveButton
@@ -223,11 +241,116 @@ function CalendlyBody({ data }: { data: Integrations }) {
   )
 }
 
+const SLOT = new Intl.DateTimeFormat('fr-FR', {
+  timeZone: 'Europe/Paris', dateStyle: 'long', timeStyle: 'short',
+})
+
+const REASONS = {
+  CALENDAR: 'conflit avec un calendrier connecté',
+  DAYMAX: 'limite quotidienne atteinte',
+  HOLIDAY: 'jour férié',
+}
+
+function bookingSummary(report: BookingReport): string {
+  switch (report.status) {
+    case 'missing':
+      return 'Aucun lien renseigné.'
+    case 'invalid':
+      return 'Indiquez le lien HTTPS d’un type de rendez-vous Calendly.'
+    case 'inactive':
+      return 'Le rendez-vous associé à ce lien est désactivé dans Calendly.'
+    case 'unmatched':
+      return 'Ce lien ne correspond à aucun des rendez-vous accessibles avec ce jeton.'
+    case 'empty':
+      return 'Aucun créneau disponible sur ces sept jours.'
+    case 'available': {
+      const count = report.count === 1 ? '1 créneau disponible' : `${String(report.count)} créneaux disponibles`
+      return report.first ? `${count}. Premier créneau le ${SLOT.format(new Date(report.first))} (Paris).` : count
+    }
+  }
+}
+
+function BookingCheck({ link, edit, saving }: { link: string; edit: (url: string) => void; saving: boolean }) {
+  const [start, setStart] = useState(todayKey)
+  const check = useBookingCheck()
+  const elapsed = useElapsed(check.isPending ? check.submittedAt : null)
+  const current = check.variables?.link === link && check.variables.start === start
+  const report = current ? check.data?.report : null
+  const valid = start >= todayKey()
+  const failed = current && (check.isError || check.data?.code)
+  return (
+    <>
+      <div className="calendly-week">
+        <TextField
+          label="Premier jour"
+          type="date"
+          min={todayKey()}
+          value={start}
+          error={valid ? undefined : 'Choisissez aujourd’hui ou une date future.'}
+          disabled={check.isPending || saving}
+          onChange={(event) => { setStart(event.target.value) }}
+        />
+        <Button
+          icon={RefreshIcon}
+          loading={check.isPending}
+          disabled={!valid || saving || check.isPending}
+          onClick={() => { check.mutate({ link, start }) }}
+        >
+          {check.isPending ? `Vérification… ${String(elapsed)} s` : 'Vérifier les créneaux'}
+        </Button>
+      </div>
+      <p className="settings-connection__note">
+        Vérification sur sept jours, heure de Paris. Aucun rendez-vous ne sera pris.
+      </p>
+      {failed && (
+        <p role="alert" className="settings-feedback settings-feedback--error">
+          {check.isError ? 'Vérification interrompue. Réessayez.' : failureText(check.data?.code ?? null)}
+        </p>
+      )}
+      {report && (
+        <>
+          <div role="status" className={`settings-feedback settings-feedback--${report.count ? 'success' : 'warning'}`}>
+            {report.count ? <CheckCircleIcon size={18} /> : <AlertIcon size={18} />}
+            <div>
+              <p>{bookingSummary(report)}</p>
+              {report.reasons.length > 0 && <p>Calendly signale un blocage ({report.reasons.map((key) => REASONS[key]).join(', ')}).</p>}
+              {report.status === 'empty' && (
+                <p>Dans Calendly, vérifiez la période de réservation, les horaires ouverts et les conflits avec les calendriers connectés, dont Google Agenda.</p>
+              )}
+              {/[?&](month|date)=/.test(link) && (
+                <p>Le lien impose une date d’ouverture. Choisissez le lien sans date pour les prochains mails.</p>
+              )}
+              {report.choices.length === 0 && <p>Vérifiez le compte connecté ou activez un type de rendez-vous dans Calendly.</p>}
+            </div>
+          </div>
+          {report.choices.length > 0 && (
+            <SelectField
+              label="Liens actifs du compte"
+              value={report.choices.some(({ url }) => url === link) ? link : ''}
+              disabled={saving}
+              hint="Sélectionnez un lien pour le vérifier, puis enregistrez-le pour les prochains mails."
+              onChange={(event) => {
+                const url = event.target.value
+                edit(url)
+                check.mutate({ link: url, start })
+              }}
+            >
+              <option value="" disabled>Choisir un lien</option>
+              {report.choices.map(({ name, url }) => <option key={url} value={url}>{name} · {url}</option>)}
+            </SelectField>
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
 const DAY = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 // What VIPER reads of the calendar, live from Calendly: the same list the agent's tool answers. Read-only.
 function Appointments({ data }: { data: Integrations }) {
-  const events = useCalendlyEvents(data.calendly_api_token.set)
+  const active = usePaneActive()
+  const events = useCalendlyEvents(active && data.calendly_api_token.set)
   const failure = events.isError
     ? 'Le serveur VIPER n’a pas répondu.'
     : events.data && !events.data.ok

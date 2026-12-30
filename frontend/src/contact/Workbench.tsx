@@ -159,7 +159,7 @@ export function Workbench({ prospectId, listHref, openHref, neighbours }: Workbe
           )}
         </aside>
         <div className="contact-bench__mail">
-          <MailSequence key={prospectId} prospectId={prospectId} onDirtyChange={onMailDirty} navigation={walkNav} />
+          <MailSequence allowInitialDraft={Boolean(loaded.data && loaded.data.contact_status !== 'contacted')} key={prospectId} prospectId={prospectId} onDirtyChange={onMailDirty} navigation={walkNav} />
         </div>
       </div>
 

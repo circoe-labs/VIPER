@@ -126,6 +126,16 @@ class ToolInfo:
     description: str
 
 
+class SentMailbox(Protocol):
+    """Read-only operations used by Contact > Suivi, separate from the dispatcher."""
+
+    def search_sent(
+        self, address: str, since: str | None, before: str | None
+    ) -> list[dict[str, Any]]: ...
+
+    def read_sent(self, uid: int, folder: str) -> dict[str, Any]: ...
+
+
 class MailToolbox(Protocol):
     """The mail operations VIPER needs. Tests inject a fake or the MCP client over a fake
     transport."""
@@ -492,6 +502,31 @@ class McpMailToolbox:
         return infos
 
     # --- the tools ---
+
+    def search_sent(
+        self, address: str, since: str | None, before: str | None
+    ) -> list[dict[str, Any]]:
+        arguments: dict[str, Any] = {
+            "folders": ["sent"],
+            "groupByThread": False,
+            "to": address,
+            "limit": 100,
+        }
+        if since:
+            arguments["since"] = since
+        if before:
+            arguments["before"] = before
+        messages = self._call("infomaniak.mail.search", arguments).get("messages")
+        if not isinstance(messages, list):
+            raise toolbox_error("toolbox_invalid_response", "Unreadable mailbox results.")
+        return [message for message in messages[:100] if isinstance(message, dict)]
+
+    def read_sent(self, uid: int, folder: str) -> dict[str, Any]:
+        result = self._call("infomaniak.mail.read", {"uid": uid, "folder": folder})
+        message = result.get("message", result)
+        if not isinstance(message, dict):
+            raise toolbox_error("toolbox_invalid_response", "Unreadable message.")
+        return message
 
     def create_draft(self, draft: DraftInput) -> str:
         subject, text = draft.subject.strip(), draft.text

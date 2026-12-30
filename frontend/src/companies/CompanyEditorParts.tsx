@@ -1,13 +1,16 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useRef } from 'react'
 
+import { RequestTimeoutError } from '../api/client'
 import {
   type ActivityStatus,
   type Company,
+  type CompanyListItem,
   type ProspectSummary,
   type SimilarityReason,
   useCompanyMutations,
   useSimilarCompanies,
 } from '../api/companies'
+import { useElapsed } from '../lib/useElapsed'
 import { useDebouncedValue } from '../settings/shared'
 import { LifecycleBadge } from '../lifecycle/LifecycleBadge'
 import { StatusBadge } from '../ui/Badge'
@@ -128,7 +131,7 @@ export function ProspectsSection({ company }: { company: Company }) {
 }
 
 interface DeleteCompanyDialogProps {
-  company: Company
+  company: Company | CompanyListItem
   onClose: () => void
   onDeleted: () => void
 }
@@ -136,24 +139,31 @@ interface DeleteCompanyDialogProps {
 // Deleting is possible only while no prospect references the company (the server checks again).
 export function DeleteCompanyDialog({ company, onClose, onDeleted }: DeleteCompanyDialogProps) {
   const { remove } = useCompanyMutations()
+  const busy = useRef(false)
+  const seconds = useElapsed(remove.isPending ? remove.submittedAt : null)
   const count = company.prospect_count
   const blocked = count > 0
-  const establishments = company.establishments.length
+  const establishments = 'establishments' in company ? company.establishments.length : company.establishment_count
   return (
     <Modal
       open
       size="sm"
-      onClose={onClose}
+      onClose={() => { if (!busy.current) onClose() }}
       title={blocked ? 'Suppression impossible' : `Supprimer « ${company.display_name} » ?`}
       footer={
         <>
-          <Button onClick={onClose}>{blocked ? 'Fermer' : 'Annuler'}</Button>
+          <Button onClick={onClose} disabled={remove.isPending}>{blocked ? 'Fermer' : 'Annuler'}</Button>
           {!blocked && (
             <Button
               variant="danger"
               loading={remove.isPending}
               onClick={() => {
-                remove.mutate(company.id, { onSuccess: onDeleted })
+                if (busy.current) return
+                busy.current = true
+                remove.mutate(company.id, {
+                  onSuccess: onDeleted,
+                  onSettled: () => { busy.current = false },
+                })
               }}
             >
               Supprimer
@@ -173,13 +183,16 @@ export function DeleteCompanyDialog({ company, onClose, onDeleted }: DeleteCompa
             {establishments === 0 && 'La fiche sera supprimée définitivement.'}
             {establishments === 1 && 'La fiche et son établissement seront supprimés définitivement.'}
             {establishments > 1 && `La fiche et ses ${String(establishments)} établissements seront supprimés définitivement.`}{' '}
-            La suppression reste tracée dans l’historique.
+            Détachez d’abord les éventuels entrepôts liés. La suppression reste tracée dans l’historique.
           </p>
         )}
+        {remove.isPending && <p role="status">Suppression en cours… {String(seconds)} s. Veuillez patienter.</p>}
         {remove.isError && (
           <p className="company-editor__status company-editor__status--error" role="alert">
             <AlertIcon size={16} />
-            {companyRefusal(remove.error).message}
+            {remove.error instanceof RequestTimeoutError
+              ? 'Après 30 s, la suppression reste incertaine. Actualisez la liste.'
+              : companyRefusal(remove.error).message}
           </p>
         )}
       </div>

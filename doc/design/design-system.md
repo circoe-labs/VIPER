@@ -212,51 +212,35 @@ muted text, then status badges; do-not-contact adds a 3 px danger edge on top of
 and states / company and contacts / follow-up); a container query drops to two then one column. Styles:
 `frontend/src/prospection/prospection.css` (feature doc: `doc/features/prospection-kpis.md`).
 
-### Contact state and week badges (Contact port S2)
-Two independent indicators (`frontend/src/prospection/TrackingBadges.tsx`, shown in `/_dev/ui`), never merged:
+### Contact badges
 
-| State | Badge | Why this tone |
+The prospect sheet, Contact and Prospection share `frontend/src/prospection/ContactBadges.tsx`.
+The two contact decisions use text and a glyph in addition to colour.
+
+| Status | Token | Glyph |
 |---|---|---|
-| `neutral` (*Aucun état*) | **none** | the initial state shows nothing (Contact decision 4) |
-| *Contacté* | `StatusBadge` neutral + check | sequence in progress, nothing to signal |
-| *R1*, *R2* | neutral + refresh (relance) | same |
-| *Réponse reçue* | info + envelope | a reply waits for a human decision |
-| *RDV pris* | success + check-circle | the positive end of the sequence |
-| *Failure* | neutral + minus-circle | closed without outcome — not an opposition, not an error |
-| *Ignoré* | danger + ban | terminal, reinforces *Ne pas contacter* (same glyph and tone) |
+| À contacter | success, green | envelope |
+| Déjà contacté | info, blue | check-circle |
 
-Each state badge reads « État : … » for screen readers. The **week** is a `Badge` accent tag with a calendar glyph,
-*S41* (two digits), the year written when it is not the current one (*S02 · 2027*), the full week (*Semaine 41 de
-2026, du lun. 5 oct.*) in the tooltip and for screen readers; *Échu* stays the warning `StatusBadge` beside it.
-*Échu* also marks a follow-up (*Contacté*, *R1*, *R2*) whose week is past. *Aucun état · aucune semaine* in muted
-text when there is neither. The card's *Planifier* / *Replanifier* ghost button (calendar glyph) sits on its own line
-under the badges, so every card has the same rhythm; it and the week tag are raised above the stretched link (tooltip
-and click reachable). It opens a `Popover` with the week planner; the `Popover` re-clamps itself inside the viewport
-when its content grows.
-
-### Week planner
-`frontend/src/prospects/WeekPlanner.tsx` + `week-planner.css`, in the editor's *Suivi de contact* section and the
-list's popover: a *Prochaine action* group — current week line (badge + *Semaine du lun. 5 oct. 2026 · dans 1
-semaine*, or italic muted *Aucune semaine planifiée*), *Année* and *Semaine* `SelectField`s side by side, ghost `sm`
-quick choices (*Cette semaine*, *+1 semaine*, *+2 semaines*; the matching one is `aria-pressed` with accent-soft +
-accent-fg **and** a check glyph) and *Effacer*; the cadence proposal is a secondary `sm` button with a calendar glyph
-(*Appliquer la cadence : S42 (relance après R1)*), or a muted line with the glyph once the chosen week matches it.
+A reply, appointment, delivery issue or lifecycle exclusion keeps its own label. A neutral commercial
+outcome has no badge. A draft, scheduled time, overdue cohort or inferred deadline never introduces
+a third contact status. The selector on the sheet saves immediately with visible progress and feedback.
 
 ## Contact page
-Contact reuses Prospection's language (decision 16), not its metrics. **Counters**: `CounterGroup` / `CounterCard`,
-two groups on one row of five equal columns through CSS subgrid (*Cette semaine*: four cards, *Résultats*: *RDV pris*),
-titles aligned and cards of equal height. **Toolbar**: one bordered surface — search, then *Semaine* and *État* with
-their labels beside the selects (like *Trier par*). **Rows**: compact person cards (12 px vertical padding, 40 px
-initials avatar, 16 px semibold name as the stretched link) in three columns — identity and company · state and week
-badges with *À préparer* · the three messages as an uppercase 12 px step label beside its status badge (or muted
-*Aucun message préparé*); container queries drop to two then one column.
+
+The default *Suivi* view presents confirmed messages. A compact navigation row gives access to
+the journal and five lists. It wraps on narrow screens. The journal's search, day/week/month grouping
+and date or outcome filters stay above its results. Each native disclosure expands to the original
+body, reply and delivery timestamps, and a link to prepare a manual follow-up. The journal uses
+the same border, text, surface and status tokens as the surrounding lists.
 
 **Workbench** (selection, decision 19 — not a drawer): replaces the list below the page header; a bar with the ghost
 *Retour à la liste* and the list walk (*3 sur 12*, secondary *Précédent* / *Suivant*). Two panels: the prospect
 (`minmax(18rem, 22rem)`) and the mail sequence (the rest), 24 px apart; under ~56 rem of workspace they stack. Both
 panels are `EditorSection` cards (surface, 1 px border, radius md). The sheet starts with the 20 px name (`<h2>`),
-role, company, badges and the ghost *Ouvrir dans Prospection*; *Coordonnées*; *Suivi de contact* with the week planner
-and *Enregistrer le suivi* (primary only when something changed). The mail panel: `Tabs` Contact / R1 / R2 each with
+role, company, badges and the ghost *Ouvrir dans Prospection*; *Coordonnées*; *Suivi de contact* with a status selector
+and *Enregistrer le suivi* (primary only when something changed). The mail panel shows *Contact*
+and *Relance manuelle* in `Tabs`, each with
 its `StatusBadge` (message statuses: *Brouillon* neutral + pencil, *Validé* info + check, *Programmé* info + clock,
 *Envoyé* success + envelope, *Annulé* neutral + cross; *Vide* a plain tag) and an 8 px warning-fg dot for unsaved
 text; a muted status sentence; the lock reason on neutral-soft with a lock glyph, the « back to draft » warning on
@@ -323,6 +307,11 @@ colour on targets. The V1-scope sentence is 12 px muted text with an info glyph.
 (feature doc: `doc/features/home-dashboard.md`).
 
 ## App shell
+
+At widths up to 70 rem the shell uses a compact rail with accessible names and tooltips, independently
+of saved desktop preferences. On phones the header can wrap. Home keeps a two-column grid of KPI
+cards and a single column of charts. Its chart data tables stay accessible without expanding the viewport.
+
 Left sidebar: lockup (expanded) or mark (collapsed), the five sections with icons (Accueil, Prospection, Contact,
 Base de données, Paramètres), active item = accent-soft
 background + accent-fg text + neon left marker (`aria-current="page"`); footer = API status (glyph + text) and the
@@ -372,9 +361,9 @@ derivation: [`visual-manifest.md`](visual-manifest.md).
 The Neon Command palette and dark-first character stay; the pass changes **how much each piece of information weighs**.
 
 - **Depth by tone, not outline.** Layers `--nc-night` (canvas) < `--nc-panel` (surface) < `--nc-panel-high` < `--nc-lift` (hover); `--color-border` is now a quiet hairline (`--nc-hairline`), `--color-border-strong` is kept for fields. Cards use `--shadow-card`; one emerald `--color-aura` glows behind the top of each page.
-- **Three weights of information.** *Hero*: the figures that ask for action today (Accueil › Activité de contact: Échus in amber, À contacter and Réponses in green, `--text-display`). *Standard*: ordinary counters, flat tonal tiles. *Quiet*: context — zeros are dimmed, the base's state sits in one calm strip on Accueil.
+- **Three weights of information.** *Hero*: the figures that ask for action today (Accueil › Activité de contact: À contacter in green, Déjà contacté in blue, `--text-display`). *Standard*: ordinary counters, flat tonal tiles. *Quiet*: context — zeros are dimmed, the base's state sits in one calm strip on Accueil.
 - **Counters** (`CounterCard` `tone`): `attention` (amber figure, something to fix) and `go` (green, something to do); untoned counters stay neutral. The pressed counter keeps the signal glow and a check mark.
-- **Badges in three weights** (`ui/badge.css`): quiet (success / info / neutral / plain warning = glyph + text, no box), notice (danger = tinted pill), strong (`StatusBadge strong`: solid pill, reserved for *Échu*, *Réponse reçue*, *RDV pris*, *Ne pas contacter*). Every badge keeps its glyph and text — never colour alone.
+- **Badges in three weights** (`ui/badge.css`): quiet (success / info / neutral / plain warning = glyph + text, no box), notice (danger = tinted pill), strong (`StatusBadge strong`: solid pill, reserved for *Réponse reçue*, *RDV pris*, *Ne pas contacter*). Every badge keeps its glyph and text — never colour alone.
 - Do-not-contact rows use a danger tint instead of a thick left border.
 
 ## Counter card & chart card sizing (symmetry rule)

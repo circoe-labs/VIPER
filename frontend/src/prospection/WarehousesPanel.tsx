@@ -34,6 +34,9 @@ export function WarehousesPanel({ view, update, refine, search }: EntityPanelPro
     category: view.warehouse_category,
     status: view.file_status,
     department: view.department,
+    region: view.region,
+    city: view.city,
+    postal_code: view.postal_code,
     created_from: view.created_from,
     created_to: view.created_to,
   }, sortFor(view) as ListSort)

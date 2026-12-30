@@ -159,7 +159,7 @@ export function CohortDialog({ prospectId, place, state, onConfirm, ...frame }: 
         ? 'S0 : le prospect reste validé mais hors campagne, aucun envoi ne sera prévu.'
         : `Une nouvelle séquence démarre en ${target.code} : le compteur repart de zéro (Contact à envoyer).`,
     )
-    if (RESUMED.includes(state)) lines.push(`L’état « ${TRACKING_LABELS[state]} » repasse « En séquence ».`)
+    if (RESUMED.includes(state)) lines.push(`L’état « ${TRACKING_LABELS[state]} » repasse « Sans retour ».`)
   }
   const offerResolve = target !== undefined && target !== null && emailErrors.length > 0
   return (

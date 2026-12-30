@@ -1,21 +1,15 @@
 const RADIUS = 15.9155 // a circle of circumference 100: slice lengths read as percentages
 
 export interface SendCounts {
-  r2: number
-  r1: number
   sent: number
   total: number
 }
 
-// The rows by sending state, as a pie: R2 (red), R1 (orange), Envoyé (green) and the others (blue, not sent yet or
-// without a cohort); the total of rows in the middle. Same colours as the Home campaign pie.
 export function SendPie({ counts }: { counts: SendCounts }) {
-  const others = Math.max(counts.total - counts.r2 - counts.r1 - counts.sent, 0)
+  const others = Math.max(counts.total - counts.sent, 0)
   const slices = [
-    { key: 'r2', label: 'R2', value: counts.r2, color: 'var(--color-danger-fg)' },
-    { key: 'r1', label: 'R1', value: counts.r1, color: 'var(--color-warning-fg)' },
-    { key: 'sent', label: 'Envoyé', value: counts.sent, color: 'var(--color-success-fg)' },
-    { key: 'others', label: 'Autres', value: others, color: 'var(--color-info-fg)' },
+    { key: 'sent', label: 'Déjà contacté', value: counts.sent, color: 'var(--color-info-fg)' },
+    { key: 'others', label: 'Autres', value: others, color: 'var(--color-text-muted)' },
   ]
   const starts = slices.map((_, index) =>
     slices.slice(0, index).reduce((sum, slice) => sum + (counts.total > 0 ? (slice.value / counts.total) * 100 : 0), 0),

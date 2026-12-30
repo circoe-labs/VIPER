@@ -7,7 +7,7 @@ entities. Every order ends on the id, so pages never overlap or skip rows.
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import ColumnElement, SQLColumnExpression
+from sqlalchemy import SQLColumnExpression
 
 from app.repositories.taxonomies import label_key
 
@@ -24,7 +24,7 @@ def entity_order_by(
     created_at: SQLColumnExpression[Any],
     updated_at: SQLColumnExpression[Any],
     id_: SQLColumnExpression[Any],
-) -> list[ColumnElement[Any]]:
+) -> list[SQLColumnExpression[Any]]:
     by_name = label_key(name)
     match sort:
         case EntitySort.CREATED:

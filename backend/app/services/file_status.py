@@ -24,7 +24,20 @@ import uuid
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import ColumnElement, Text, and_, case, cast, exists, func, null, or_, select
+from sqlalchemy import (
+    ColumnElement,
+    SQLColumnExpression,
+    Text,
+    and_,
+    case,
+    cast,
+    exists,
+    func,
+    literal,
+    null,
+    or_,
+    select,
+)
 from sqlalchemy.dialects.postgresql import JSONPATH, array
 from sqlalchemy.orm import Session, aliased
 
@@ -50,7 +63,7 @@ def reading_context(session: Session) -> SegmentContext:
     )
 
 
-def _filled(column: ColumnElement[str] | ColumnElement[str | None]) -> ColumnElement[bool]:
+def _filled(column: SQLColumnExpression[str | None]) -> ColumnElement[bool]:
     return func.coalesce(func.btrim(column), "") != ""
 
 
@@ -58,14 +71,16 @@ def _missing(requirements: list[tuple[str, ColumnElement[bool]]]) -> ColumnEleme
     """The codes of the requirements that are not met, as a Postgres text array."""
     return func.array_remove(
         array(
-            [case((~func.coalesce(met, False), code), else_=null()) for code, met in requirements],
-            type_=Text,
+            [
+                case((~func.coalesce(met, False), literal(code, type_=Text)), else_=null())
+                for code, met in requirements
+            ]
         ),
         null(),
     )
 
 
-def _usable_company_ids(context: SegmentContext) -> ColumnElement[uuid.UUID]:
+def _usable_company_ids(context: SegmentContext) -> ColumnElement[uuid.UUID | None]:
     """Companies with at least one person who can be e-mailed (the prospect `usable` minimum)."""
     return (
         join_segment_sources(select(Prospect.company_id))

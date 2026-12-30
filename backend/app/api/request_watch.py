@@ -13,7 +13,7 @@ import time
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import Engine
+from sqlalchemy import Connection, Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -26,9 +26,9 @@ LOCK_NOT_AVAILABLE = "55P03"
 
 
 def pool_state(app: FastAPI) -> str:
-    engine: Engine = app.state.session_factory.kw["bind"]
+    bind: Engine | Connection = app.state.session_factory.kw["bind"]
     # « Pool size: 10  Connections in pool: 0 Current Overflow: 20 Current Checked out: 30 »
-    return engine.pool.status()
+    return bind.engine.pool.status()
 
 
 def _route(scope: Scope) -> str:

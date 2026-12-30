@@ -5,6 +5,7 @@ import { TRACKING_STATUSES, type TrackingStatus } from '../api/prospection'
 import { refreshAfterWrite } from '../api/refresh'
 import { type Prospect, prospectKeys, type TrackingPatch, useProspectMutations } from '../api/prospects'
 import { formatDay, TRACKING_LABELS } from '../prospection/labels'
+import { ContactStatusChoice } from '../prospects/ContactStatusChoice'
 import { EditorSection } from '../prospects/EditorSection'
 import { prospectRefusal } from '../prospects/messages'
 import { Button } from '../ui/Button'
@@ -20,7 +21,7 @@ import '../prospects/prospects.css'
 const CLOSING: readonly TrackingStatus[] = ['response_received', 'appointment_obtained', 'not_interested', 'ignored']
 
 const STATE_HINTS: Partial<Record<TrackingStatus, string>> = {
-  neutral: 'La séquence reprend là où elle s’était arrêtée (le niveau est conservé).',
+  neutral: 'Vous pourrez à nouveau préparer des messages.',
   response_received: 'Les messages non envoyés seront annulés.',
   appointment_obtained: 'Fin de la séquence : les messages non envoyés seront annulés.',
   not_interested: 'Réponse négative : fin de la séquence, les messages non envoyés seront annulés. Réversible (changement de semaine de contact).',
@@ -146,6 +147,7 @@ export function TrackingPanel({ prospect, onDirtyChange }: TrackingPanelProps) {
 
   return (
     <EditorSection title="Suivi de contact">
+      <ContactStatusChoice prospect={prospect} />
       {blocked && !terminal && (
         <p className="prospect-editor__note prospect-editor__note--danger">
           <BanIcon size={16} />

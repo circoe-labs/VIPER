@@ -12,9 +12,11 @@ from sqlalchemy.orm import Session
 from app.core.actor import ActorContext
 from app.models.companies import Company
 from app.models.enums import ContactabilityStatus
+from app.models.infomaniak_sends import InfomaniakSend
 from app.models.prospects import Prospect
 from app.services import audit
 from app.services.audit import AuditAction
+from app.services.errors import BusinessRuleError
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,7 +28,19 @@ class ResetResult:
 
 def reset_prospecting_data(session: Session, actor: ActorContext) -> ResetResult:
     """Delete rebuildable prospecting data but never erase durable do-not-contact records."""
-    prospects = session.scalars(select(Prospect)).all()
+    # Serialize with mailbox imports before checking their RESTRICT foreign key.
+    prospects = session.scalars(select(Prospect).order_by(Prospect.id).with_for_update()).all()
+    if session.scalar(
+        select(InfomaniakSend.id)
+        .join(Prospect)
+        .where(Prospect.contactability_status != ContactabilityStatus.DO_NOT_CONTACT)
+        .limit(1)
+    ):
+        raise BusinessRuleError(
+            "infomaniak_history",
+            409,
+            "Réinitialisation bloquée pour conserver les envois Infomaniak du Suivi.",
+        )
     deletable = [
         prospect
         for prospect in prospects

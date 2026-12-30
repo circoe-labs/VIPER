@@ -11,6 +11,16 @@ function table() {
 }
 
 describe('Companies (Prospection entity=company)', () => {
+  it('explains why the company cannot be deleted from the row menu', async () => {
+    stubCompaniesApi({ companies: [company('Atelier témoin', { prospect_count: 2 })] })
+    renderApp('/prospection?entity=company')
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions de Atelier témoin' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Supprimer' }))
+    const dialog = screen.getByRole('dialog', { name: 'Suppression impossible' })
+    expect(dialog).toHaveTextContent('« Atelier témoin » est rattachée à 2 prospects.')
+    expect(within(dialog).queryByRole('button', { name: 'Supprimer' })).not.toBeInTheDocument()
+  })
+
   it('filters company types and reloads the category after editing the existing company file', async () => {
     stubCompaniesApi({ companies: [
       company('Petit atelier', { company_kind: 'sme' }),

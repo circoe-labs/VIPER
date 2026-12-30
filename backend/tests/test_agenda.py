@@ -1,7 +1,7 @@
 """Agenda (Calendly sync, follow-up, reminders) through the API, with a fake Calendly."""
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx2
@@ -13,12 +13,16 @@ from sqlalchemy.orm import Session
 from app.core.business_time import business_day
 from app.models import Appointment, ContactMessage
 from app.models.enums import ContactMessageStatus, SendSource
+from app.services.calendly import CalendlyClient
+from app.services.calendly_worker import CalendlyWorker
 from tests.builders import add_email, add_prospect, referent_user
+from tests.test_contact_messages_api import ok
 from tests.test_runtime_settings import URL as INTEGRATIONS_URL
-from tests.test_runtime_settings import ok, put
+from tests.test_runtime_settings import put
 
 API = "https://api.calendly.com"
 TOKEN = "cal-token-0123456789"
+BOOKING = f"{INTEGRATIONS_URL}/calendly/availability"
 
 
 def iso(moment: datetime) -> str:
@@ -33,6 +37,10 @@ class FakeCalendly:
         self.invitees: dict[str, list[dict[str, Any]]] = {}
         self.status = 200
         self.seen_tokens: list[str] = []
+        self.calls: list[httpx2.Request] = []
+        self.event_types: list[dict[str, Any]] = []
+        self.slots: list[dict[str, Any]] = []
+        self.member = False
 
     def add(
         self,
@@ -79,6 +87,9 @@ class FakeCalendly:
         ]
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
+        assert request.url.host == "api.calendly.com"
+        assert request.method == "GET"
+        self.calls.append(request)
         self.seen_tokens.append(request.headers["authorization"])
         if self.status != 200:
             return httpx2.Response(self.status, json={"title": "Nope"})
@@ -95,6 +106,14 @@ class FakeCalendly:
                     }
                 },
             )
+        if self.member and (
+            "organization" in request.url.params or "include_unavailable" in request.url.params
+        ):
+            return httpx2.Response(403, json={})
+        if path == "/event_types":
+            return httpx2.Response(200, json={"collection": self.event_types})
+        if path == "/event_type_available_times":
+            return httpx2.Response(200, json={"collection": self.slots})
         if path == "/scheduled_events":
             return httpx2.Response(200, json={"collection": self.events, "pagination": {}})
         if path.endswith("/invitees"):
@@ -129,17 +148,154 @@ def window(client: TestClient) -> list[dict[str, Any]]:
         "/api/agenda/appointments",
         params={"start": today.isoformat(), "end": (today + timedelta(days=7)).isoformat()},
     )
-    return ok(reply)["items"]
+    items = ok(reply)["items"]
+    assert isinstance(items, list)
+    return items
 
 
 def test_sync_without_a_token_says_so(client: TestClient, calendly: FakeCalendly) -> None:
     assert ok(client.post("/api/agenda/sync")) == {
         "ok": False,
         "code": "calendly_not_configured",
+        "read": None,
         "created": 0,
         "updated": 0,
         "cancelled": 0,
     }
+
+
+def test_booking_week_checks_only_authorized_event_types(
+    client: TestClient,
+    configured: FakeCalendly,
+) -> None:
+    page = "https://calendly.com/test/future"
+    event_type = {
+        "uri": f"{API}/event_types/new",
+        "active": True,
+        "name": "Test",
+        "scheduling_url": page,
+    }
+    configured.event_types = [
+        {**event_type, "scheduling_url": "https://calendly.com.example.com/test/future"},
+        {**event_type, "scheduling_url": "https://calendly.com/test/old", "active": False},
+        {**event_type, "uri": "https://external.test/type", "scheduling_url": page + "2"},
+        event_type,
+    ]
+    day = business_day(datetime.now(UTC)) + timedelta(days=14)
+    body = {"start": day.isoformat()}
+    for link, status in (
+        ("", "missing"),
+        ("https://calendly.com@example.com/test/future", "invalid"),
+        ("https://calendly.com/test/unknown", "unmatched"),
+        ("https://calendly.com/test/old", "inactive"),
+    ):
+        reply = client.post(BOOKING, json={**body, "link": link})
+        assert TOKEN not in reply.text
+        report = ok(reply)["report"]
+        assert report["status"] == status
+        assert report["choices"] == [{"name": "Test", "url": page}]
+    assert not any(c.url.path == "/event_type_available_times" for c in configured.calls)
+    starts = datetime(day.year, day.month, day.day, 10, tzinfo=UTC)
+    configured.slots = [
+        {
+            "status": "unavailable",
+            "start_time": iso(starts),
+            "unavailability_reasons": [{"code": "CALENDAR"}, {"code": "DAYMAX"}],
+        }
+    ]
+    body["link"] = page + "/?month=2026-11"
+    empty = ok(client.post(BOOKING, json=body))["report"]
+    assert empty["status"] == "empty" and empty["count"] == 0
+    assert empty["unavailable"] == 1 and empty["reasons"] == ["CALENDAR", "DAYMAX"]
+    assert configured.calls[-1].url.params["include_unavailable"] == "true"
+    configured.member = True
+    first = starts + timedelta(hours=1)
+    configured.slots = [
+        {"start_time": iso(first + timedelta(hours=1)), "status": "available"},
+        {"start_time": iso(first), "status": "available"},
+    ]
+    available = ok(client.post(BOOKING, json=body))["report"]
+    assert available["status"] == "available" and available["count"] == 2
+    assert datetime.fromisoformat(available["first"]) == first
+    assert configured.calls[-3].url.params["user"] == f"{API}/users/U1"
+    params = configured.calls[-1].url.params
+    assert params["event_type"] == event_type["uri"] and "include_unavailable" not in params
+    assert business_day(datetime.fromisoformat(params["start_time"])) == day
+    assert business_day(datetime.fromisoformat(params["end_time"])) == day + timedelta(days=7)
+    assert (
+        ok(put(client, contact_booking_url=page))["fields"]["contact_booking_url"]["value"] == page
+    )
+    assert not window(client)
+
+
+def test_booking_check_failures_are_distinct_from_no_slots(
+    client: TestClient,
+    calendly: FakeCalendly,
+    app: FastAPI,
+) -> None:
+    body = {"start": tomorrow_at(10).date().isoformat(), "link": "https://calendly.com/test/new"}
+    assert ok(client.post(BOOKING, json=body))["code"] == "calendly_not_configured"
+    ok(put(client, calendly_api_token=TOKEN))
+    bad = ok(client.post(BOOKING, json={**body, "start": date.min.isoformat()}))
+    assert bad["code"] == "calendly_invalid_date" and not calendly.calls
+    calendly.status = 429
+    assert ok(client.post(BOOKING, json=body)) == {"code": "calendly_rate_limited", "report": None}
+
+    def timeout(_: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout(TOKEN)
+
+    app.state.calendly_transport = httpx2.MockTransport(timeout)
+    failure = client.post(BOOKING, json=body)
+    assert TOKEN not in failure.text and ok(failure)["code"] == "calendly_unreachable"
+    assert ok(client.post("/api/agenda/sync"))["code"] == "calendly_unreachable"
+
+
+def test_booking_in_2027_syncs_once_and_is_visible_in_the_agenda(
+    client: TestClient,
+    configured: FakeCalendly,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert ok(client.post("/api/agenda/sync"))["read"] == 0
+    start = datetime(2027, 1, 15, 11, tzinfo=UTC)
+    configured.add("JAN", start, email="client@test.test")
+    configured.member = True
+    # Freeze the sync window independently of when this regression test runs.
+    from app.api.routes import agenda
+    from app.services.calendly import sync_appointments
+
+    def sync(session: Session, client: CalendlyClient) -> Any:
+        return sync_appointments(session, client, now=lambda: start - timedelta(days=31))
+
+    monkeypatch.setattr(agenda, "sync_appointments", sync)
+    report = ok(client.post("/api/agenda/sync"))
+    assert (report["read"], report["created"]) == (1, 1)
+    again = ok(client.post("/api/agenda/sync"))
+    assert (again["read"], again["created"], again["updated"]) == (1, 0, 0)
+    page = ok(client.get("/api/agenda/appointments?start=2027-01-01&end=2027-01-31"))
+    assert len(page["items"]) == 1
+    assert datetime.fromisoformat(page["items"][0]["starts_at"]) == start
+    assert page["automatic_sync"]["code"] == "calendly_worker_inactive"
+
+
+def test_agenda_shows_the_latest_worker_pass(
+    client: TestClient,
+    configured: FakeCalendly,
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    worker = CalendlyWorker(
+        TOKEN, app.state.session_factory, 60, transport=app.state.calendly_transport
+    )
+    monkeypatch.setattr(app.state, "calendly_worker", worker)
+    query = "/api/agenda/appointments?start=2027-01-01&end=2027-01-31"
+    assert ok(client.get(query))["automatic_sync"]["code"] == "calendly_pending"
+    worker.run_once()
+    result = ok(client.get(query))
+    assert result["last_sync_at"] and result["automatic_sync"]["read"] == 0
+    configured.status = 401
+    worker.run_once()
+    failure = ok(client.get(query))["automatic_sync"]
+    assert failure["code"] == "calendly_unauthorized" and failure["read"] is None
 
 
 def test_the_token_is_write_only_and_can_be_tested(

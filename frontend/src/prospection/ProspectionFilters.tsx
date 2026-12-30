@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 import { useImportHistory } from '../api/imports'
 import { FILE_STATUS_HINTS, FILE_STATUS_LABELS, FILE_STATUSES } from '../api/fileStatus'
-import { COMPANY_KIND_FILTERS, EMAIL_STATES, NONE, REVIEWS, SEND_STAGES, TRACKING_STATUSES, useFilterOptions, VERIFICATION_BOXES } from '../api/prospection'
+import { COMPANY_KIND_FILTERS, CONTACT_STATUSES, EMAIL_STATES, NONE, REVIEWS, TRACKING_STATUSES, useFilterOptions, VERIFICATION_BOXES } from '../api/prospection'
 import { type Cohort, referentName, useCohorts, useReferents, useTaxonomyValues } from '../api/settings'
 import { calendarDate } from '../lib/calendarDate'
 import { businessToday } from '../lib/isoWeek'
@@ -12,7 +12,7 @@ import { ActiveChips, ApplyFilterMenu, ControlBar, SortSelect } from '../ui/Cont
 import { Switch, TextField } from '../ui/fields'
 import { MultiSelect, type MultiSelectOption } from '../ui/MultiSelect'
 import { ACTIVITIES, clearedFilters, ENTITY_SORTS, type ProspectionView, sortFor, type ViewSort, WAREHOUSE_CATEGORIES } from './criteria'
-import { activeFilters, BOX_LABELS, COMPANY_KIND_CHOICES, EMAIL_STATE_LABELS, type FilterNames, NONE_LABELS, SEND_STAGE_LABELS, WAREHOUSE_CATEGORY_LABELS } from './filterChips'
+import { activeFilters, BOX_LABELS, COMPANY_KIND_CHOICES, CONTACT_STATUS_LABELS, EMAIL_STATE_LABELS, type FilterNames, NONE_LABELS, WAREHOUSE_CATEGORY_LABELS } from './filterChips'
 import { ACTIVITY_LABELS, formatDay, REVIEW_INFO, SORT_LABELS, TRACKING_LABELS } from './labels'
 import { SERVICES } from './services'
 
@@ -42,7 +42,7 @@ function SortControl({ view, onChange }: Pick<ProspectionControlsProps, 'view' |
   return (
     <SortSelect
       value={sortFor(view)}
-      options={ENTITY_SORTS[view.entity].map((sort) => ({ value: sort, label: view.entity !== 'prospect' && sort === 'updated' ? 'Dernière modification' : SORT_LABELS[sort] }))}
+      options={ENTITY_SORTS[view.entity].filter((sort) => sort !== 'next_due').map((sort) => ({ value: sort, label: view.entity !== 'prospect' && sort === 'updated' ? 'Dernière modification' : SORT_LABELS[sort] }))}
       onChange={(sort) => { onChange({ sort: sort as ViewSort }) }}
     />
   )
@@ -169,13 +169,23 @@ function CompanyPickers({ draft, patch }: FieldsProps) {
     <>
       <Picker label="Secteur d’activité" placeholder="Tous les secteurs" source={categories} options={[none('activity_category'), ...taxonomy(categories.data)]} value={draft.activity_category} onChange={(activity_category) => { patch({ activity_category }) }} />
       <Picker label="Segment commercial" placeholder="Tous les segments" source={segments} options={[none('commercial_segment'), ...taxonomy(segments.data)]} value={draft.commercial_segment} onChange={(commercial_segment) => { patch({ commercial_segment }) }} />
-      <DepartmentPicker draft={draft} patch={patch} departments={options.data?.company_departments} source={options} />
+      <LocationPickers draft={draft} patch={patch} source={options} />
     </>
   )
 }
 
-function DepartmentPicker({ draft, patch, departments, source }: FieldsProps & { departments: string[] | undefined; source: PickerProps['source'] }) {
-  return <Picker label="Département" placeholder="Tous les départements" source={source} options={(departments ?? []).map((code) => ({ id: code, label: code }))} value={draft.department} onChange={(department) => { patch({ department }) }} />
+function LocationPickers({ draft, patch, source }: FieldsProps & { source: ReturnType<typeof useFilterOptions> }) {
+  const values = source.data
+  const warehouse = draft.entity === 'warehouse'
+  const options = (codes?: string[]) => (codes ?? []).map((code) => ({ id: code, label: code }))
+  return (
+    <>
+      <Picker label="Région" placeholder="Toutes les régions" source={source} options={options(values?.regions)} value={draft.region} onChange={(region) => { patch({ region }) }} />
+      <Picker label="Département" placeholder="Tous les départements" source={source} options={options(warehouse ? values?.warehouse_departments : values?.company_departments)} value={draft.department} onChange={(department) => { patch({ department }) }} />
+      <Picker label="Ville" placeholder="Toutes les villes" source={source} options={options(warehouse ? values?.warehouse_cities : values?.company_cities)} value={draft.city} onChange={(city) => { patch({ city }) }} />
+      <Picker label="Code postal" placeholder="Tous les codes postaux" source={source} options={options(warehouse ? values?.warehouse_postal_codes : values?.company_postal_codes)} value={draft.postal_code} onChange={(postal_code) => { patch({ postal_code }) }} />
+    </>
+  )
 }
 
 // Monday and Sunday (ISO dates) of the week of `today`.
@@ -214,16 +224,17 @@ function ProspectFields({ draft, patch }: FieldsProps) {
 
   return (
     <>
+      <MultiSelect label="Statut de contact" options={choices(CONTACT_STATUSES, CONTACT_STATUS_LABELS)} value={draft.contact_status} onChange={(contact_status) => { patch({ contact_status }) }} />
       <MultiSelect label="Statut du prospect" options={REVIEW_CHOICES} value={draft.review} onChange={(review) => { patch({ review }) }} />
-      <MultiSelect label="État commercial" options={choices(TRACKING_STATUSES, TRACKING_LABELS)} value={draft.tracking_status.filter((status) => status !== NONE)} onChange={(tracking_status) => { patch({ tracking_status }) }} />
+      <MultiSelect label="État commercial" options={choices(TRACKING_STATUSES.filter((status) => status !== 'neutral'), TRACKING_LABELS)} value={draft.tracking_status.filter((status) => status !== NONE)} onChange={(tracking_status) => { patch({ tracking_status }) }} />
       <MultiSelect label="Activité" options={choices(ACTIVITIES, ACTIVITY_LABELS)} value={draft.activity} onChange={(activity) => { patch({ activity }) }} />
       <MultiSelect label="Validation de l’emploi" options={BOX_CHOICES} value={draft.verification_box} onChange={(verification_box) => { patch({ verification_box }) }} />
       <MultiSelect label="E-mail principal" options={choices(EMAIL_STATES, EMAIL_STATE_LABELS)} value={draft.email_state} onChange={(email_state) => { patch({ email_state }) }} />
-      <MultiSelect label="Envois réalisés" options={choices(SEND_STAGES, SEND_STAGE_LABELS)} value={draft.send_stage} onChange={(send_stage) => { patch({ send_stage }) }} />
       <CompanyKindChoice draft={draft} patch={patch} />
       <MultiSelect label="Services identifiés" options={SERVICE_CHOICES} value={draft.services} onChange={(services) => { patch({ services }) }} />
       <div className="filters-menu__fields" role="group" aria-label="Filtres avancés">
         <Picker label="Rôle" placeholder="Tous les rôles" source={roles} options={[none('role'), ...(roles.data ?? []).map((role) => ({ id: role.id, label: role.active ? role.label : `${role.label} (inactif)` }))]} value={draft.role} onChange={(role) => { patch({ role }) }} />
+        <Picker label="Fonction" placeholder="Toutes les fonctions" source={options} options={(options.data?.job_titles ?? []).map((title) => ({ id: title, label: title }))} value={draft.job_title} onChange={(job_title) => { patch({ job_title }) }} />
         <Picker label="Entreprise" placeholder="Toutes les entreprises" source={options} options={options.data?.companies ?? []} value={draft.company} onChange={(company) => { patch({ company }) }} />
         <Picker label="Semaine de contact" placeholder="Toutes les semaines" source={cohorts} options={[none('cohort'), ...(cohorts.data ?? []).map((cohort) => ({ id: cohort.id, label: cohortOption(cohort) }))]} value={draft.cohort} onChange={(cohort) => { patch({ cohort }) }} />
         <Picker label="Référent" placeholder="Tous les référents" source={referents} options={[none('referent'), ...(referents.data ?? []).map((referent) => ({ id: referent.id, label: referentName(referent) }))]} value={draft.referent} onChange={(referent) => { patch({ referent }) }} />
@@ -286,7 +297,7 @@ function WarehouseFields({ draft, patch }: FieldsProps) {
         onChange={(event) => { patch({ warehouse_to_contact: event.target.checked }) }}
       />
       <div className="filters-menu__fields" role="group" aria-label="Filtres avancés">
-        <DepartmentPicker draft={draft} patch={patch} departments={options.data?.warehouse_departments} source={options} />
+        <LocationPickers draft={draft} patch={patch} source={options} />
       </div>
       <CreationDates draft={draft} patch={patch} />
     </>

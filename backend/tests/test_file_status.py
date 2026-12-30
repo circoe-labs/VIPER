@@ -37,6 +37,7 @@ def usable_company(session: Session, name: str = "Societe Exploitable") -> Estab
 def company_row(client: TestClient, name: str) -> dict[str, object]:
     page = client.get(COMPANIES, params={"q": name}).json()
     (row,) = page["items"]
+    assert isinstance(row, dict)
     return row
 
 

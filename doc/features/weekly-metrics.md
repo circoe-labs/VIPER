@@ -17,11 +17,11 @@ and Prospection's `SegmentContext.week_start` are the same week.
 | Field | Definition | Source of truth |
 |---|---|---|
 | `additions.prospects` / `companies` / `warehouses` | rows whose **`created_at`** is in the week (never `updated_at`); warehouses = sites, not their embedded contacts | `home.weekly_additions` (also feeds `/api/home/dashboard` `weekly_activity` and `new_*`) |
-| `contact_stock.to_contact` | first contact planned, any date | segment `to_contact` |
+| `contact_stock.to_contact` | eligible, neutral, no mail error or contact recorded | segment `to_contact` |
 | `contact_stock.to_send` / `overdue` | to send by end of this week (overdue included) / due before this Monday | `contact_dashboard.to_send` / `overdue` |
 | `first_contact_to_send`, `follow_up_to_send`, `follow_up_overdue` | split of the above by next rank (0 / >= 1) | `next_rank_sql` |
 | `contact_stock.upcoming` | sequence in progress, next send due after this week | `in_sequence` and not `to_send` |
-| `contact_stock.contacted` | at least one real send | `contacted_sql` |
+| `contact_stock.contacted` | effective manual decision or recorded send | `contacted_sql` |
 | `contact_stock.responses` | state « Réponse reçue » | tracking status |
 | `contact_stock.appointments` | « RDV pris » or recorded appointment date | `has_appointment()` (= Home / Prospection `appointments`) |
 | `contact_stock.mail_error` | open effective « Erreur sur le mail » (also Home `mail_inactive`) | `email_error_sql` |
@@ -60,4 +60,4 @@ Home figure. `totals` is a stock as of now, not a sum of the weeks: `contacted` 
   or answered before VIPER recorded events (imports) are in `totals` but in no week. `first_contacts` counts a prospect
   once, in the week of the first recorded contact (a first appointment history row also dates a first contact).
 
-Home usage: `contact_stock.first_contact_to_send`, `follow_up_to_send` and `follow_up_overdue` feed the « À traiter » bar chart (not counter cards any more); `contact_stock.appointments` stays the « Rendez-vous pris » counter. No endpoint change was needed.
+Home uses `contact_stock.to_contact` and `contact_stock.contacted` in the « Prospects » bar chart. The « Rendez-vous pris » counter still uses `contact_stock.appointments`. The separate Suivi journal counts dated sends independently of manual decisions.

@@ -3,21 +3,17 @@ import path from 'node:path'
 
 import { expect, type Page, test } from '@playwright/test'
 
-import { createContactProspect, importProspects, isoWeekOf, post, uniqueSuffix } from './data'
+import type { MessageSequence } from '../src/api/contact'
+import { createContactProspect, importProspects, post, uniqueSuffix } from './data'
 import { E2E_TOOLBOX_PORT } from './env'
 import { blockRealToolbox, SCREENSHOTS, useTheme } from './helpers'
 import { signIn } from './session'
 
-// The whole Contact lot, as an operator drives it (Contact port S7), against the real backend and the local fakes
-// (OpenAI: e2e/fake-openai.ts, CIRCOE Toolbox: e2e/fake-toolbox.ts — never a real service, P6): import → plan the
-// week in Prospection → connect the Toolbox → Contact page → AI draft → edit → validate (Infomaniak draft) → schedule
-// → the API's dispatcher sends it (one `send_draft`) → Envoyé, read-only → the person chooses « Contacté » and applies
-// the suggested cadence → R1 drafted, validated, scheduled → « Réponse reçue » cancels R1 and its Infomaniak draft is
-// deleted. Then a send whose outcome is unknown: locked, never resent, settled by a person. It runs in its own project
-// after the Toolbox spec (the connection is one per server) and forgets the connection at the end.
-
-test.describe.configure({ mode: 'serial' })
-test.use({ viewport: { width: 1440, height: 900 } })
+// Local fake OpenAI and Toolbox only. The operator validates and schedules an initial
+// message, sees the confirmed delivery, then deliberately plans a follow-up.
+// A reply cancels the unsent follow-up. Uncertain deliveries are never retried blindly.
+test.describe.configure({ mode: 'default' })
+test.use({ viewport: { width: 1440, height: 900 }, actionTimeout: 15_000 })
 
 const FAKE = `http://127.0.0.1:${String(E2E_TOOLBOX_PORT)}`
 const REVIEW_DIR = process.env.VIPER_E2E_REVIEW_DIR
@@ -43,7 +39,16 @@ async function draftIdOf(page: Page, subject: string): Promise<string> {
 }
 
 function mailTab(page: Page, step: string) {
-  return page.getByRole('tablist', { name: 'Étapes de la séquence' }).getByRole('tab', { name: new RegExp(`^${step}`) })
+  return page.getByRole('tablist', { name: 'Messages et relances facultatives' }).getByRole('tab', { name: new RegExp(`^${step}`) })
+}
+
+async function openDraft(page: Page, id: string) {
+  await page.goto(`/contact?prospect=${id}`)
+  const start = page.getByRole('button', { name: 'Préparer un nouveau message' })
+  const subject = page.getByRole('textbox', { name: 'Objet' })
+  await expect(start.or(subject).first()).toBeVisible()
+  if (await start.isVisible()) await start.click()
+  await expect(subject).toHaveValue(/^Agents IA pour /, { timeout: 15_000 })
 }
 
 // The send moment sits behind « Programmer… » (a popover): opens it, types the moment, then « Programmer l’envoi… ».
@@ -105,9 +110,9 @@ test.afterAll(async ({ browser }) => {
   await blockRealToolbox(page.context())
   await page.request.post(`${FAKE}/mode`, { data: {} })
   await signIn(page)
-  await page.goto('/settings/connections?open=toolbox')
+  await page.goto('/config-ai/connections?open=toolbox')
   const toolboxDialog = page.getByRole('dialog', { name: 'CIRCOE Toolbox' })
-  await expect(toolboxDialog).toBeVisible()
+  await expect(toolboxDialog).toBeVisible({ timeout: 20_000 })
   const forget = toolboxDialog.getByRole('button', { name: 'Se déconnecter…' })
   if (await forget.isVisible()) {
     await forget.click()
@@ -116,7 +121,7 @@ test.afterAll(async ({ browser }) => {
   await page.close()
 })
 
-test('the operator scenario: import, plan, draft with the AI, validate, schedule, sent, cadence, answer', async ({ page }) => {
+test('the operator scenario: import, prepare, validate, schedule, sent, optional follow-up, answer', async ({ page }) => {
   // Waits for a real minute boundary and the dispatcher's pass: up to ~2 min of the 6 allowed.
   test.setTimeout(360_000)
   const suffix = uniqueSuffix()
@@ -128,40 +133,30 @@ test('the operator scenario: import, plan, draft with the AI, validate, schedule
     { company: `Transports ${tag}`, civility: 'Mme', first_name: 'Alice', last_name: lastName, email: `alice.${suffix}@flux-e2e.example` },
   ])
 
-  // 2. Prospection: plan the first contact for this week from the list.
+  // 2. A new prospect is available without a week or a campaign.
   await page.goto(`/prospection?q=${tag}`)
-  const row = page.getByRole('list', { name: 'Prospects' }).getByRole('listitem').filter({ hasText: lastName })
+  const row = page.getByRole('list', { name: 'Prospects', exact: true }).getByRole('listitem').filter({ hasText: lastName })
   await expect(row).toHaveCount(1)
-  await row.getByRole('button', { name: /^Planifier la semaine de/ }).click()
-  const popover = page.getByRole('dialog', { name: /^Prochaine semaine de Alice/ })
-  await popover.getByRole('button', { name: 'Cette semaine' }).click()
-  const week = `S${pad(isoWeekOf(new Date()).week)}`
-  await popover.getByRole('button', { name: `Enregistrer ${week}` }).click()
-  await expect(popover).toBeHidden()
-  await expect(row).toContainText(week)
+  await expect(row).toContainText('À contacter')
 
   // 3. Config AI › Connexions: connect the Toolbox (its dialog reopens on the return); the scheduled sending becomes active.
   await page.goto('/settings/connections?open=toolbox')
   await page.getByRole('button', { name: 'Se connecter à CIRCOE Toolbox' }).click()
-  await expect(page.getByRole('status').filter({ hasText: /CIRCOE Toolbox connectée jusqu’au/ })).toHaveCount(1)
+  await expect(page.getByRole('status').filter({ hasText: /CIRCOE Toolbox connectée jusqu’au/ })).toHaveCount(1, { timeout: 20_000 })
   const dispatch = page.getByRole('dialog', { name: 'CIRCOE Toolbox' })
   await dispatch.getByRole('tab', { name: 'Envoi programmé' }).click()
   // S9: nothing chosen in « Envoi programmé »: the sending is on by default once the Toolbox is connected.
   await expect(dispatch.getByRole('switch', { name: 'Envoi automatique des mails programmés' })).toBeChecked()
   await expect(dispatch.getByText('Actif', { exact: true })).toBeVisible()
-  await capture(page, 'settings-connections-dispatch', async () => {
-    const reopened = page.getByRole('dialog', { name: 'CIRCOE Toolbox' })
-    await reopened.getByRole('tab', { name: 'Envoi programmé' }).click()
-    await expect(reopened.getByText('Actif', { exact: true })).toBeVisible()
-  })
+  await page.screenshot({ path: `${SCREENSHOTS}/settings-connections-dispatch.png` })
 
-  // 4. Contact: the planned person is in this week's list.
-  await page.goto(`/contact?q=${tag}`)
+  // 4. Contact: the operator opens the composer on demand.
+  await page.goto(`/contact?view=to_contact&q=${tag}`)
   await page.getByRole('list', { name: 'Prospects à contacter' }).getByRole('link', { name: `Alice ${lastName}` }).click()
+  await page.getByRole('button', { name: 'Préparer un nouveau message' }).click()
   await expect(mailTab(page, 'Contact')).toHaveAttribute('aria-selected', 'true')
 
   // 5. The AI drafts (fake OpenAI), the person reviews and edits, saves, validates: the Infomaniak draft is created.
-  await page.getByRole('button', { name: 'Générer avec l’IA' }).click()
   const subject = page.getByRole('textbox', { name: 'Objet' })
   await expect(subject).toHaveValue(/^Agents IA pour /)
   const reviewed = `${await subject.inputValue()} (relu)`
@@ -189,57 +184,51 @@ test('the operator scenario: import, plan, draft with the AI, validate, schedule
   // Said by the persistent live region, whatever the editor shows.
   await expect(page.getByRole('status').filter({ hasText: 'Message Contact envoyé.' })).toHaveCount(1)
   expect((await fakeDrafts(page)).sent.filter((id) => id === contactDraft)).toHaveLength(1)
+  await mailTab(page, 'Contact').click()
   await expect(page.getByRole('button', { name: /^Envoyé le / })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Message envoyé : il reste consultable mais ne peut plus être modifié.' })).toBeVisible()
   await expect(subject).toHaveAttribute('readonly', '')
-  // Sending changed no state: still no state badge, the person decides.
-  await expect(page.getByRole('combobox', { name: 'État' })).toHaveValue('neutral')
+  // Delivery updates the contact badge while the commercial outcome stays neutral.
+  await expect(page.getByRole('combobox', { name: 'État commercial' })).toHaveValue('neutral')
   await capture(page, 'contact-sent', async () => {
     await expect(mailTab(page, 'Contact')).toContainText('Envoyé')
+    await expect(page.getByRole('combobox', { name: 'Statut de contact' })).toHaveValue('contacted')
   })
 
-  // 8. The person chooses « Contacté »; the cadence (+2 weeks, R1) is suggested, applied by hand.
-  await page.getByRole('combobox', { name: 'État' }).selectOption('contacted')
-  await page.getByRole('button', { name: 'Enregistrer le suivi' }).click()
-  await expect(page.getByRole('status').filter({ hasText: /^Suivi enregistré/ })).toHaveCount(1)
-  const r1Week = `S${pad(isoWeekOf(new Date(Date.now() + 14 * 86_400_000)).week)}`
-  await page.getByRole('button', { name: `Appliquer la cadence : ${r1Week} (relance après Contacté)` }).click()
-  await page.getByRole('button', { name: 'Enregistrer le suivi' }).click()
-  await expect(page.getByRole('complementary', { name: 'Fiche du prospect' })).toContainText(r1Week)
-
-  // 9. R1: drafted, validated (Infomaniak draft), scheduled for tomorrow.
-  await mailTab(page, 'R1').click()
+  // Follow-up is optional. Nobody is asked to set a cadence.
+  await expect(page.getByRole('button', { name: /Appliquer la cadence/ })).toHaveCount(0)
+  await mailTab(page, 'Relance manuelle').click()
   const r1Subject = `Relance ${tag}`
   await page.getByRole('textbox', { name: 'Objet' }).fill(r1Subject)
   await page.getByRole('textbox', { name: 'Corps' }).fill('Bonjour,\n\nJe me permets de revenir vers vous (message synthétique).\n\nCordialement')
   // Leaving the field saves the draft (it also saves itself 1.5 s after the last key): no « Enregistrer » button.
   await page.getByRole('textbox', { name: 'Objet' }).focus()
-  await expect(mailTab(page, 'R1')).toContainText('Brouillon')
+  await expect(mailTab(page, 'Relance manuelle')).toContainText('Brouillon')
   await page.getByRole('button', { name: 'Valider…' }).click()
-  await confirm(page, /Valider le message R1/, 'Valider le message')
+  await confirm(page, /Valider le message Relance manuelle/, 'Valider le message')
   await expect(page.getByRole('button', { name: 'Brouillon créé dans Infomaniak.' })).toBeVisible()
   const r1Draft = await draftIdOf(page, r1Subject)
   await openSchedule(page, dayOf(new Date(Date.now() + 86_400_000)), '09:30')
-  await confirm(page, /Programmer le message R1/, 'Programmer l’envoi')
-  await expect(mailTab(page, 'R1')).toContainText('Programmé')
+  await confirm(page, /Programmer le message Relance manuelle/, 'Programmer l’envoi')
+  await expect(mailTab(page, 'Relance manuelle')).toContainText('Programmé')
 
-  // 10. An answer arrives: « Réponse reçue » cancels R1, and its Infomaniak draft is deleted by the cleanup worker.
-  await page.getByRole('combobox', { name: 'État' }).selectOption('response_received')
+  // 10. An answer arrives: « Réponse reçue » cancels Relance manuelle, and its Infomaniak draft is deleted by the cleanup worker.
+  await page.getByRole('combobox', { name: 'État commercial' }).selectOption('response_received')
   await page.getByRole('button', { name: 'Enregistrer le suivi' }).click()
   await confirm(page, /Passer à « Réponse reçue »/, 'Confirmer « Réponse reçue »')
   await expect(page.getByRole('status').filter({ hasText: 'Suivi enregistré. 1 message non envoyé annulé.' })).toHaveCount(1)
-  await expect(mailTab(page, 'R1')).toContainText('Annulé')
+  await expect(mailTab(page, r1Subject)).toContainText('Annulé')
   await expect(mailTab(page, 'Contact')).toContainText('Envoyé')
   await expect.poll(async () => (await fakeDrafts(page)).deleted.includes(r1Draft), { timeout: 15_000 }).toBe(true)
   expect((await fakeDrafts(page)).sent).not.toContain(r1Draft)
 
-  // The list says it per step.
-  await page.getByRole('button', { name: 'Retour à la liste' }).click()
-  await page.getByRole('combobox', { name: 'Semaine' }).selectOption('all')
-  await page.getByRole('combobox', { name: 'État' }).selectOption('response_received')
-  const item = page.getByRole('list', { name: 'Prospects à contacter' }).getByRole('listitem').filter({ hasText: lastName })
-  await expect(item).toContainText(/Contact\s*Envoyé/)
-  await expect(item).toContainText(/R1\s*Annulé/)
+  // Only the confirmed message appears in Suivi, together with the recorded reply.
+  await page.goto('/contact')
+  await page.getByRole('searchbox', { name: /Chercher un destinataire/ }).fill(lastName)
+  const sent = page.getByRole('list', { name: 'Mails envoyés' }).getByRole('listitem')
+  await expect(sent).toHaveCount(1)
+  await expect(sent).toContainText(reviewed)
+  await expect(sent).toContainText('Réponse')
 })
 
 test('a send whose outcome is unknown is never resent and a person settles it', async ({ page }) => {
@@ -256,10 +245,10 @@ test('a send whose outcome is unknown is never resent and a person settles it', 
   const toolbox = page.getByRole('dialog', { name: 'CIRCOE Toolbox' })
   if (!(await toolbox.textContent())?.includes('Valable jusqu’au')) {
     await page.getByRole('button', { name: 'Se connecter à CIRCOE Toolbox' }).click()
-    await expect(page.getByRole('status').filter({ hasText: /CIRCOE Toolbox connectée jusqu’au/ })).toHaveCount(1)
+    await expect(page.getByRole('status').filter({ hasText: /CIRCOE Toolbox connectée jusqu’au/ })).toHaveCount(1, { timeout: 20_000 })
   }
 
-  await page.goto(`/contact?prospect=${id}`)
+  await openDraft(page, id)
   const subject = `Incertain ${tag}`
   await page.getByRole('textbox', { name: 'Objet' }).fill(subject)
   await page.getByRole('textbox', { name: 'Corps' }).fill('Bonjour,\n\nMessage synthétique de test.\n\nCordialement')
@@ -273,8 +262,13 @@ test('a send whose outcome is unknown is never resent and a person settles it', 
   await fakeMode(page, { sendAnswerStatus: 502, listFails: true })
   try {
     // Scheduled a few seconds ahead through the API (the picker has minute precision).
+    const response = await page.request.get(`/api/prospects/${id}/messages`)
+    expect(response.ok()).toBe(true)
+    const sequence = await response.json() as MessageSequence
+    const contact = sequence.steps.find((entry) => entry.step === 'contact')?.message
+    expect(contact?.status).toBe('validated')
     await post(page, `/api/prospects/${id}/messages/contact/schedule`, {
-      expected_revision: 1,
+      expected_revision: contact?.revision,
       scheduled_at: new Date(Date.now() + 4000).toISOString(),
     })
     await page.reload()
@@ -305,6 +299,7 @@ test('a send whose outcome is unknown is never resent and a person settles it', 
   await page.setViewportSize({ width: 1440, height: 900 })
   await dialog.getByRole('button', { name: 'Marquer envoyé' }).click()
   await expect(mailTab(page, 'Contact')).toContainText('Envoyé')
+  await mailTab(page, 'Contact').click()
   await expect(page.getByRole('button', { name: 'Envoi confirmé par une personne après vérification dans la boîte Infomaniak.' })).toBeVisible()
   expect((await fakeDrafts(page)).sent.filter((sent) => sent === draft)).toHaveLength(1)
 })
@@ -324,7 +319,7 @@ test('switched off, every screen says a scheduled message will not leave, and it
   const toolbox = page.getByRole('dialog', { name: 'CIRCOE Toolbox' })
   if (!(await toolbox.textContent())?.includes('Valable jusqu’au')) {
     await page.getByRole('button', { name: 'Se connecter à CIRCOE Toolbox' }).click()
-    await expect(page.getByRole('status').filter({ hasText: /CIRCOE Toolbox connectée jusqu’au/ })).toHaveCount(1)
+    await expect(page.getByRole('status').filter({ hasText: /CIRCOE Toolbox connectée jusqu’au/ })).toHaveCount(1, { timeout: 20_000 })
   }
   const dispatch = toolbox
   await dispatch.getByRole('tab', { name: 'Envoi programmé' }).click()
@@ -335,7 +330,7 @@ test('switched off, every screen says a scheduled message will not leave, and it
   await expect(toggle).not.toBeChecked()
 
   try {
-    await page.goto(`/contact?prospect=${id}`)
+    await openDraft(page, id)
     const subject = `Arrêt ${tag}`
     await page.getByRole('textbox', { name: 'Objet' }).fill(subject)
     await page.getByRole('textbox', { name: 'Corps' }).fill('Bonjour,\n\nMessage synthétique de test.\n\nCordialement')
@@ -372,7 +367,7 @@ test('switched off, every screen says a scheduled message will not leave, and it
     })
 
     // The Contact page warns at the top, with the link to the switch.
-    await page.goto(`/contact?q=${tag}`)
+    await page.goto(`/contact?view=to_contact&q=${tag}`)
     const banner = page.getByRole('alert').filter({ hasText: /ne partir(a|ont) pas/ })
     await expect(banner).toContainText('l’envoi automatique des mails programmés est désactivé')
     await expect(banner).toContainText(/déjà dépassé (son|leur) heure/)
@@ -380,8 +375,10 @@ test('switched off, every screen says a scheduled message will not leave, and it
       await expect(page.getByRole('alert').filter({ hasText: /ne partir(a|ont) pas/ })).toBeVisible()
     })
     await page.getByRole('alert').filter({ hasText: /ne partir(a|ont) pas/ }).getByRole('link', { name: 'Activer l’envoi automatique' }).click()
-    await expect(page).toHaveURL(/\/settings\/connections$/)
-    await expect(page.getByRole('region', { name: 'Envoi programmé' })).toContainText(/ne partir(a|ont) pas .*tant que l’envoi automatique est inactif/)
+    await expect(page).toHaveURL(/\/config-ai\/connections$/)
+    await page.getByRole('button', { name: 'Configurer CIRCOE Toolbox' }).click()
+    await dispatch.getByRole('tab', { name: 'Envoi programmé' }).click()
+    await expect(dispatch).toContainText(/ne partir(a|ont) pas .*tant que l’envoi automatique est inactif/)
 
     // Unscheduled before switching back on (only seconds late, it would leave at the next pass).
     await page.goto(`/contact?prospect=${id}`)

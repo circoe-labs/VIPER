@@ -5,7 +5,7 @@ import { useTheme } from './helpers'
 import { signIn } from './session'
 
 // This spec writes only synthetic data in the dedicated *_e2e database.
-test('Contacts: real statistics, read-only chart markers, filters, compact details and responsive layout', async ({ page }) => {
+test('Contacts: confirmed mail statistics, filters, compact details and responsive layout', async ({ page }) => {
   test.setTimeout(90_000)
   await signIn(page)
   const suffix = uniqueSuffix()
@@ -29,73 +29,70 @@ test('Contacts: real statistics, read-only chart markers, filters, compact detai
   const claire = await person('Claire', company.id, 2)
   await person('Jean', other.id, 1)
   await person('SansEnvoi', other.id, 0)
-  await page.goto(`/contact?q=${tag}`)
+  await page.goto('/contact')
   await expect(page.getByRole('heading', { level: 1, name: 'Contacts' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Répartition des 2 contacts' })).toBeVisible()
-  const section = page.getByRole('button', { name: /^Prospects contactés/ })
-  await expect(section).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByRole('list', { name: 'Prospects contactés' })).toHaveCount(0)
-  await expect(page.locator('.contacts-chart__date')).toHaveCount(5)
-  await expect(page.locator('.contacts-chart input[type="date"]')).toHaveCount(0)
-  await section.click()
+  await expect(page.getByText(/Envois à reprendre|Échu|Relances à faire|En retard/)).toHaveCount(0)
+  await page.getByRole('searchbox', { name: /Chercher un destinataire/ }).fill(tag)
+  await expect(page.getByRole('heading', { name: 'Suivi des envois (3)' })).toBeVisible()
+  const mails = page.getByRole('list', { name: 'Mails envoyés' }).getByRole('listitem')
+  await expect(mails).toHaveCount(3)
+  await expect(mails.filter({ hasText: 'Claire' })).toHaveCount(2)
+  await expect(mails.filter({ hasText: 'Jean' })).toHaveCount(1)
+  await expect(mails.filter({ hasText: 'SansEnvoi' })).toHaveCount(0)
+  const period = page.getByRole('combobox', { name: 'Statistiques' })
+  const stats = page.getByRole('region', { name: 'Statistiques d’envoi' })
+  for (const [value, label, counts] of [
+    ['week', 'Semaine du', ['3 envois']],
+    ['day', 'Journée du', ['1 envoi', '2 envois']],
+    ['month', 'Mois du', ['3 envois']],
+  ] as const) {
+    await period.selectOption(value)
+    await expect(stats).toContainText(label)
+    await expect(stats.locator('strong')).toHaveText([...counts])
+  }
+  await mails.first().locator('summary').click()
+  const followUp = mails.first().getByRole('link', { name: 'Ouvrir la fiche et relancer' })
+  await expect(followUp).toHaveAttribute('href', new RegExp(claire))
+  await page.goto(`/contact?view=contacted&q=${tag}`)
   const list = page.getByRole('list', { name: 'Prospects contactés' })
   await expect(list.getByRole('listitem')).toHaveCount(2)
-  await page.getByRole('button', { name: `Détails de Claire ${tag}` }).click()
+  const toggle = page.getByRole('button', { name: `Détails de Claire ${tag}` })
+  await toggle.click()
   const details = page.getByRole('region', { name: `Fiche de Claire ${tag}` })
-  await expect(details).toContainText('Contact initial')
-  await expect(details).toContainText('Relance R1')
+  await expect(details).toBeVisible()
+  await expect(details).not.toContainText(/R1|R2|Échu/)
   await expect(details.getByRole('link', { name: 'Modifier la fiche' })).toHaveAttribute('href', `/prospection?prospect=${claire}`)
-  await page.getByRole('button', { name: `Détails de Claire ${tag}` }).click()
+  await toggle.click()
   await expect(details).toHaveCount(0)
   await page.getByRole('button', { name: `Actions de Claire ${tag}` }).click()
   await expect(page.getByRole('menuitem', { name: 'Ouvrir le suivi' })).toBeVisible()
   await page.keyboard.press('Escape')
+  await page.getByText('Filtres', { exact: true }).click()
   await page.getByRole('combobox', { name: 'Entreprise', exact: true }).selectOption(company.id)
   await expect(list.getByRole('listitem')).toHaveCount(1)
-  await expect(page.getByRole('heading', { name: 'Répartition de 1 contact' })).toBeVisible()
-  await page.getByRole('combobox', { name: 'Statut', exact: true }).selectOption('level:r1_sent')
-  await expect(list.getByRole('listitem')).toHaveCount(1)
-  await page.getByRole('button', { name: 'Réinitialiser' }).click()
-  await expect(page.getByRole('combobox', { name: 'Entreprise', exact: true })).toHaveValue('')
-  await page.getByRole('searchbox').fill(tag)
-  await expect(list.getByRole('listitem')).toHaveCount(2)
-
-  await checkLayout(page, tag)
+  await expect(list).toContainText('Claire')
   await expect(page.getByRole('link', { name: 'Ajouter un contact' })).toHaveAttribute('href', '/prospection?prospect=new')
+  await checkLayout(page, tag)
 })
 
 async function checkLayout(page: Page, tag: string) {
   for (const theme of ['dark', 'light'] as const) {
     await useTheme(page, theme)
-    for (const width of [1440, 1280, 390]) {
+    for (const width of [1440, 1024, 390]) {
       await page.setViewportSize({ width, height: 1000 })
-      await page.goto(`/contact?q=${tag}`)
-      await expect(page.locator('.contacts-chart__date')).toHaveCount(5)
-      await expect(page.getByRole('button', { name: /^Prospects contactés/ })).toHaveAttribute('aria-expanded', 'false')
-      const columns = page.locator('.contacts-chart__column')
-      const dates = page.locator('.contacts-chart__date')
-      for (let index = 0; index < 5; index++) {
-        const bar = await columns.nth(index).boundingBox()
-        const date = await dates.nth(index).boundingBox()
-        expect(bar).not.toBeNull()
-        expect(date).not.toBeNull()
-        if (bar && date) expect(Math.abs(bar.x + bar.width / 2 - date.x - date.width / 2)).toBeLessThan(1)
-      }
+      await page.goto('/contact')
+      await page.getByRole('searchbox', { name: /Chercher un destinataire/ }).fill(tag)
+      const list = page.getByRole('list', { name: 'Mails envoyés' })
+      await expect(list.getByRole('listitem')).toHaveCount(3)
+      await list.locator('summary').first().click()
+      await expect(list.getByRole('link', { name: 'Ouvrir la fiche et relancer' })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
-      await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); window.scrollTo(0, 0) })
-      await page.screenshot({ path: `test-results/contacts-crm-${theme}-${String(width)}-closed.png`, fullPage: true })
-      await page.getByRole('button', { name: /^Prospects contactés/ }).click()
-      await expect(page.getByRole('list', { name: 'Prospects contactés' }).getByRole('listitem')).toHaveCount(2)
+      await page.screenshot({ path: `test-results/contacts-crm-${theme}-${String(width)}-journal.png`, fullPage: true })
+      await page.goto(`/contact?view=contacted&q=${tag}`)
+      await page.getByRole('button', { name: `Détails de Claire ${tag}` }).click()
+      await expect(page.getByRole('region', { name: `Fiche de Claire ${tag}` })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
-      await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); window.scrollTo(0, 0) })
-      await page.screenshot({ path: `test-results/contacts-crm-${theme}-${String(width)}-open.png`, fullPage: true })
-      if (width === 390) {
-        await page.getByRole('button', { name: `Détails de Claire ${tag}` }).click()
-        await expect(page.getByRole('region', { name: `Fiche de Claire ${tag}` })).toContainText('Relance R1')
-        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
-        await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); window.scrollTo(0, 0) })
-        await page.screenshot({ path: `test-results/contacts-crm-${theme}-mobile-details.png`, fullPage: true })
-      }
+      await page.screenshot({ path: `test-results/contacts-crm-${theme}-${String(width)}-details.png`, fullPage: true })
     }
   }
 }

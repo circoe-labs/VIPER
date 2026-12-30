@@ -16,10 +16,14 @@ describe('Prospection URL state', () => {
       commercial_segment: [ID, 'none'],
       activity_category: [ID],
       department: ['59', '971'],
+      region: ['Guadeloupe', 'Normandie'],
+      city: ['Caen', 'Évreux'],
+      postal_code: ['14000'],
+      contact_status: ['to_contact' as const, 'contacted' as const],
       verification_box: ['todo' as const],
       created_from: '2026-10-26',
       created_to: '2026-11-01',
-      segment: 'due' as const,
+      segment: 'to_contact' as const,
       q: 'jean exemple',
       role: [ID, 'none'],
       activity: ['active' as const, 'inactive' as const],
@@ -35,7 +39,7 @@ describe('Prospection URL state', () => {
 
     expect(parseView(serializeView(view))).toEqual(view)
     expect(serializeView(DEFAULT_VIEW).toString()).toBe('')
-    expect(serializeView({ segment: 'due', page: 1 }).toString()).toBe('segment=due')
+    expect(parseView(new URLSearchParams('segment=due')).segment).toBe('to_contact')
   })
 
   it('drops malformed or unknown values instead of failing', () => {

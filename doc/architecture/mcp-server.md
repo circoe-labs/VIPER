@@ -1,8 +1,8 @@
 # VIPER as an MCP server — tool catalogue
 
-> **Status: implemented — 41 tools** (`app.api.mcp.TOOLS`, checked 2026-11-04 at the end of the
-> ChatGPT handoff, `tasks/viper_chatgpt_conversational/FINAL_TOOLS.md`):
+> **Implemented tools** are listed in `app.api.mcp.TOOLS`.
 >
+> - delegated record changes and confirmed deletion (§3.14),
 > - transport, OAuth, tokens, call history and agent capabilities (§4, `viper_whoami` §4.7),
 >   who may see and revoke an agent (§4.8);
 > - the six task tools of §3.7 (`viper_claim_task` … `viper_task_queue`);
@@ -18,7 +18,7 @@
 >   (`establishments`, `trigger`; `agent-missions.md`), worked through the task tools.
 >
 > The other rows of the §3.1–3.5 tables (`viper_overview`, `viper_get_reference_data`,
-> `viper_find_prospects`, the create/note/contactability/appointment writes, message transitions)
+> `viper_find_prospects`, standalone note/contactability/appointment writes, message transitions)
 > remain proposals; §5 says which. Product names in French, code and technical documentation in
 > English.
 
@@ -61,7 +61,7 @@
 3. **The agent never crosses a line the code already drew.** If a service raises
    `ActorNotAllowedError` for `AGENT`, the tool is either absent or explicitly marked as needing
    the "on behalf of a person" mode.
-4. **No secrets, no destruction, no bulk outbound.** Integrations keys, database reset, mass
+4. **No secrets, database resets or bulk outbound.** Integration keys, database reset, mass
    imports and scheduled sends are out, whatever the mode.
 5. **An answer must be self-sufficient.** Labels next to ids, `version` next to content, and
    pagination metadata — no follow-up call just to interpret a result.
@@ -404,7 +404,7 @@ documents as the standard, plus the `openai/*` aliases it still reads (checked 2
 |---|---|---|
 | Authentication | `POST /auth/login`, `/logout`, `GET /session` | MCP has its own bearer credential; a tool that logs in is a credential-leak vector |
 | Integrations and secrets | `GET/PUT /settings/integrations`, `POST /settings/toolbox/*`, `/integrations/*/check`, diagnostics | The OpenAI key and the Infomaniak token live here; "never returned to the browser" must also mean "never returned to a model" |
-| Destructive | `POST /database/reset-prospecting`, `DELETE /prospects/{id}`, `/companies/{id}`, `/notes/{id}` | Irreversible; a human does it in the UI |
+| Database reset and note deletion | `POST /database/reset-prospecting`, `DELETE /notes/{id}` | A person does it in the UI |
 | Staged table writes | `POST /explorer/tables/{t}/changes`, `GET …/delete-check` | Bypasses every domain rule (contactability, sequences, audit semantics) |
 | Bulk mail and message transitions | `POST /contact/schedule-cohorts`, `POST …/{step}/release`, `cancel`, `delete`, `reopen`, `remote-draft` | Outbound mail and irreversible message transitions; the human keeps them |
 | Import / export | `POST /imports/preview`, `/commit`, `GET /exports/workbook`, `GET /explorer/tables/{t}/export` | Binary payloads plus a human review grid; the ADR-0012 review is stateless and would be lost |
@@ -456,6 +456,25 @@ default prompt, skills and sources; `skills`; `sources`, narrowed by `source_sea
 `viper_claim_task` accepts `mission_id` to claim a task of one mission only (« register to this
 mission »). The agent identity is unchanged (§4.9): allocated when the agent connects, read with
 `viper_whoami`, released by `viper_leave_work`. The usage skills for agents live in `plugin/viper`.
+
+### 3.14 Direct changes by interactive connectors
+
+The user must explicitly grant `records.write` or `records.delete` alongside `records.read`.
+Existing connectors need fresh consent. Every request rechecks the active delegate's role
+(admin or manager), organization and interactive mode. Workers keep submitting proposals.
+The three tools run inside the MCP transaction with the agent actor. A conflict rolls back
+the whole batch. The call log omits private field values and confirmation tokens.
+
+- `viper_write_records` takes 1–100 create/update items for companies, prospects and warehouses.
+  Update items require the ID and version from the corresponding detail tool. Omitted fields
+  and aliases survive. Aliases without IDs are additions. Use `contact_status` to record
+  `contacted` or `to_contact` independently of delivery, suppression and opposition.
+- `viper_preview_deletion` checks IDs, versions, links and protected history. For individual
+  addresses or phone numbers, pass the prospect ID and version with `kind=channels` plus
+  `email_ids` and/or `phone_ids`. Present its effects to the user for explicit confirmation.
+- `viper_delete_records` repeats all checks and requires the same items, `confirmed=true` and
+  the signed confirmation bound to this connector and preview for ten minutes. The host must
+  collect the human decision. The signature only proves that the connector obtained this preview.
 
 ## 4. Transport, identity and audit
 
@@ -593,16 +612,17 @@ is no separate agent table: an `mcp_tokens` row **is** the agent. Code:
   `scheduled`) and `capabilities` (JSONB list). `scopes` stays a filter on task types, distinct from
   the capabilities.
 - **Vocabulary.** `tasks.work` (claim, heartbeat, submit, fail, release, queue), `records.read`,
-  `records.propose`, `dashboard.read`, `missions.read`, `missions.write` (create, modify),
+  `records.propose`, `records.write`, `records.delete`, `dashboard.read`, `missions.read`,
+  `missions.write` (create, modify),
   `missions.run`, `missions.pause` (pause, resume), `missions.cancel` (cancel, delete),
   `reviews.read`, `contact.read`, `contact.draft`. An unknown name is refused at mint time and is a
   programming error in `require`.
 - **Defaults by mode.** `worker`: `tasks.work`, `records.read`, `records.propose` (exactly what a
-  worker could do before). `interactive`: every capability — `tasks.work` included, so a connector
+  worker could do before). `interactive`: every capability except direct writes and deletes, so a connector
   already used as a worker keeps claiming. `scheduled`: `tasks.work`, `records.read`,
   `records.propose`, `dashboard.read`, `missions.read`, `reviews.read`, `contact.read`.
 - **Migration 0025.** Existing tokens become `worker` with the worker defaults; tokens minted by an
-  OAuth approval become `interactive` with every capability, and their `provider` is read from
+  OAuth approval become `interactive` with the defaults plus expressly granted rights. Their `provider` is read from
   `oauth_clients.client_name` (`chatgpt`/`openai` → `chatgpt`, `chatx`, `claude`/`anthropic` →
   `claude`, else `other`). Reversible.
 - **Effective capabilities** = the agent's own ∩ the role of its **delegated person**, computed
@@ -611,7 +631,7 @@ is no separate agent table: an `mcp_tokens` row **is** the agent. Code:
     (`oauth_authorizations.user_id`); for any other token with an `owner_email` — every mode,
     workers included — the account of that address; nobody for a token without `owner_email` (a
     command-line worker: its own capabilities only).
-  - Roles: `admin` and `manager` lend every capability; `member` everything but `missions.cancel`;
+  - Roles: `admin` and `manager` lend every capability; `member` everything but `missions.cancel` and the two direct rights;
     the platform admin everything.
   - Fails closed: a deactivated delegated account lends nothing (`restriction:
     delegated_user_inactive`); a token whose delegated account does not exist (OAuth approver
@@ -630,7 +650,7 @@ is no separate agent table: an `mcp_tokens` row **is** the agent. Code:
   (§3.11) need `contact.draft`.
 - **Annotations.** Every tool but eight carries `annotations`: the reads are read-only, the
   mission writes and the draft tools are not destructive, `viper_set_mission_status` and
-  `viper_delete_mission` are the only ones with `destructiveHint: true`. The six task tools and
+  `viper_delete_mission` and `viper_delete_records` carry `destructiveHint: true`. The six task tools and
   `viper_update_company` / `viper_update_prospect` carry none, so the MCP defaults apply to them
   (`destructiveHint: true`, `openWorldHint: true`): a host may ask to confirm a claim or a submit.
   Follow-up: `tasks/viper_chatgpt_conversational/Issues/s08-integration-followups.md`.

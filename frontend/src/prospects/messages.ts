@@ -113,6 +113,10 @@ export function prospectRefusal(error: unknown, indexes: AliasIndexes = { emails
         conflict: true,
         message: 'Ce prospect a été modifié ailleurs depuis son ouverture. Rechargez la fiche pour voir la version actuelle.',
       }
+    case 'sent_history':
+      return { field: null, message: 'Des envois sont conservés dans le suivi. Archivez la fiche pour la retirer des listes.' }
+    case 'pending_dispatch':
+      return { field: null, message: 'Un envoi est en cours ou incertain. Vérifiez-le dans Contact avant de réessayer.' }
     case 'do_not_contact':
       return {
         field: null,

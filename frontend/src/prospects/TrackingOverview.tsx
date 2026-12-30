@@ -2,11 +2,11 @@ import type { ReactNode } from 'react'
 
 import type { Prospect } from '../api/prospects'
 import { useProspectSequences } from '../api/sequences'
-import { CohortBadge, DueBadge, EmailErrorBadge, StateBadge } from '../prospection/ContactBadges'
-import { formatDay, stepLabel, TRACKING_LABELS } from '../prospection/labels'
+import { CohortBadge, EmailErrorBadge, StateBadge } from '../prospection/ContactBadges'
+import { formatDay, TRACKING_LABELS } from '../prospection/labels'
 import { InfoTip } from '../ui/InfoTip'
 import type { TrackingDraft } from './prospectForm'
-import { isDue, pauseText } from './sequenceModel'
+import { pauseText } from './sequenceModel'
 import { SendBadge, SendLines } from '../contact/SendStatus'
 import './tracking-tab.css'
 
@@ -55,27 +55,18 @@ export function TrackingOverview({ prospect, tracking }: TrackingOverviewProps) 
         <Cell label="Prochaine action">
           {query.isPending && hint('Chargement…')}
           {query.isError && hint('Indisponible')}
-          {place?.send && (
+          {place?.send?.state === 'scheduled' && (
             <span className="tracking-overview__line">
               <SendBadge send={place.send} />
               <SendLines send={place.send} />
             </span>
           )}
-          {place && !(place.send?.step === place.next_step && (place.send.state === 'scheduled' || place.send.state === 'unconfirmed')) &&
-            (place.next_due_on && place.next_step ? (
-              <>
-                <strong>{stepLabel(place.next_step)}</strong>
-                <span className="tracking-overview__line">
-                  {place.send ? 'échéance théorique : ' : ''}le {formatDay(place.next_due_on)}
-                  {isDue(place, prospect.today) && <DueBadge />}
-                </span>
-              </>
-            ) : (
-              <span className="tracking-overview__line">
-                <strong>Aucun envoi prévu</strong>
-                {paused && <InfoTip label="Pourquoi aucun envoi">{paused}</InfoTip>}
-              </span>
-            ))}
+          {place && place.send?.state !== 'scheduled' && (
+            <span className="tracking-overview__line">
+              <strong>Aucun envoi prévu</strong>
+              {paused && <InfoTip label="Pourquoi aucun envoi">{paused}</InfoTip>}
+            </span>
+          )}
           {place?.email_error && <EmailErrorBadge />}
         </Cell>
       </dl>
@@ -84,7 +75,7 @@ export function TrackingOverview({ prospect, tracking }: TrackingOverviewProps) 
           {cohort ? (
             <>
               <CohortBadge code={cohort.code} />
-              {cohort.starts_on && hint(`1er envoi le ${formatDay(cohort.starts_on)}`)}
+              {cohort.starts_on && hint(`Groupe du ${formatDay(cohort.starts_on)}`)}
             </>
           ) : (
             hint('Aucune')

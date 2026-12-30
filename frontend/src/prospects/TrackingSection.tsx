@@ -5,15 +5,16 @@ import { ReferentSelect } from '../settings/selectors'
 import { SelectField, TextField } from '../ui/fields'
 import { BanIcon } from '../ui/icons'
 import type { SectionProps } from './EmploymentSections'
+import { ContactStatusChoice } from './ContactStatusChoice'
 import { EditorSection } from './EditorSection'
 import type { TrackingDraft } from './prospectForm'
 
 // What choosing a state implies, said before saving (backend contact_tracking rules, sequences rework D7).
 const STATE_HINTS: Partial<Record<TrackingStatus, string>> = {
-  neutral: 'La séquence reprend là où elle s’était arrêtée (le niveau est conservé).',
+  neutral: 'Vous pourrez à nouveau préparer des messages.',
   response_received: 'Sort la séquence des actions automatiques. La date de réponse est celle du jour si vous n’en indiquez pas.',
   appointment_obtained: 'Fin de la séquence de contact : indiquez le référent qui prend le rendez-vous.',
-  not_interested: 'Réponse négative : fin de la séquence, plus d’envoi. Réversible : changez de semaine de contact ou repassez « En séquence ».',
+  not_interested: 'Réponse négative : fin de la séquence, plus d’envoi. Réversible : sélectionnez « Sans retour » pour reprendre.',
   ignored: 'Définitif : le prospect passe en « Ne pas contacter » et n’aura plus d’envoi.',
 }
 
@@ -25,12 +26,13 @@ function offeredStates(saved: TrackingStatus | null): readonly TrackingStatus[] 
 
 interface TrackingSectionProps extends SectionProps {
   prospect: Prospect | null
+  onChanged: () => void
 }
 
 // Suivi de contact: the commercial state (« En séquence » by default), the response and appointment dates and the
 // Circoe referent asked for once an appointment exists. Saved with the form; the status history is kept by the server.
 // The cohort, the level and the sends are in « Séquence de contact » (their own operations, never this save).
-export function TrackingSection({ draft, errors, fieldId, onChange, prospect }: TrackingSectionProps) {
+export function TrackingSection({ draft, errors, fieldId, onChange, prospect, onChanged }: TrackingSectionProps) {
   const tracking = draft.tracking
   const set = (patch: Partial<TrackingDraft>) => {
     onChange({ tracking: { ...tracking, ...patch } })
@@ -51,6 +53,7 @@ export function TrackingSection({ draft, errors, fieldId, onChange, prospect }: 
         .join(' ') || undefined
   return (
     <EditorSection title="Suivi de contact">
+      {prospect && <ContactStatusChoice prospect={prospect} onChanged={onChanged} />}
       {blocked && (
         <p className="prospect-editor__note prospect-editor__note--danger">
           <BanIcon size={16} />

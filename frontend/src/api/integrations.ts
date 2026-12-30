@@ -119,6 +119,30 @@ export interface CalendlyCheck {
   elapsed_ms: number
 }
 
+export interface BookingReport {
+  status: 'missing' | 'invalid' | 'inactive' | 'unmatched' | 'empty' | 'available'
+  choices: { name: string; url: string }[]
+  count: number
+  first: string | null
+  unavailable: number
+  reasons: ('CALENDAR' | 'DAYMAX' | 'HOLIDAY')[]
+}
+
+export interface BookingResult {
+  code: string | null
+  report: BookingReport | null
+}
+
+export function useBookingCheck() {
+  return useMutation({
+    mutationFn: (body: { link: string; start: string }) =>
+      apiRequest<BookingResult>('POST', '/settings/integrations/calendly/availability', {
+        body,
+        timeoutMs: SAVE_DEADLINE_MS,
+      }),
+  })
+}
+
 // One meeting read live from Calendly (GET /settings/integrations/calendly/events): read-only.
 export interface CalendlyEvent {
   uri: string | null
@@ -206,6 +230,8 @@ export function useIntegrationsMutations() {
           ['contact', 'dashboard'],
           // A new key or API address changes the models it can use.
           integrationsKeys.openaiModels,
+          integrationsKeys.calendlyEvents,
+          ['agenda'],
         ])
       },
       // A conflict or a refusal: read the current settings again.

@@ -8,7 +8,7 @@ import uuid
 from datetime import date
 
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session
 
 from app.core.actor import ActorContext, ActorType
@@ -22,7 +22,6 @@ from app.services import app_settings, audit
 from app.services.contact_dashboard import (
     ContactClock,
     ContactFilters,
-    contacted_sql,
     list_conditions,
 )
 from app.services.errors import ActorNotAllowedError
@@ -55,7 +54,7 @@ class Overview(BaseModel):
 
 
 STATE_LABELS = {
-    ContactTrackingStatus.NEUTRAL: "En séquence",
+    ContactTrackingStatus.NEUTRAL: "Sans retour",
     ContactTrackingStatus.RESPONSE_RECEIVED: "Réponse reçue",
     ContactTrackingStatus.APPOINTMENT_OBTAINED: "RDV pris",
     ContactTrackingStatus.NOT_INTERESTED: "Non intéressé",
@@ -88,11 +87,12 @@ def overview(session: Session, filters: ContactFilters, clock: ContactClock) -> 
         .where(ContactMessage.status == ContactMessageStatus.SENT)
         .subquery("recorded_sends")
     )
-    slot = func.least(sends.c.rank, MAX_FOLLOW_UPS_LIMIT)
+    # A decision without an outgoing message contributes to the list total only.
+    slot = case((sends.c.rank.is_not(None), func.least(sends.c.rank, MAX_FOLLOW_UPS_LIMIT)))
     statement = (
         join_segment_sources(select(slot, func.count()))
-        .join(sends, sends.c.prospect_id == Prospect.id)
-        .where(sends.c.position == 1, *list_conditions(filters, clock.window()))
+        .outerjoin(sends, and_(sends.c.prospect_id == Prospect.id, sends.c.position == 1))
+        .where(*list_conditions(filters, clock.window()))
         .group_by(slot)
     )
     with whole_base_plan(session):
@@ -108,9 +108,11 @@ def overview(session: Session, filters: ContactFilters, clock: ContactClock) -> 
     )
     companies = (
         session.execute(
-            select(Company.id, Company.display_name)
-            .join(Prospect, Prospect.company_id == Company.id)
-            .where(contacted_sql())
+            join_segment_sources(select(Company.id, Company.display_name))
+            .where(
+                Company.id.is_not(None),
+                *list_conditions(ContactFilters(category=filters.category), clock.window()),
+            )
             .distinct()
             .order_by(Company.display_name, Company.id)
         )

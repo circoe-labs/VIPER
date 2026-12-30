@@ -69,7 +69,7 @@ def test_proposal_is_checked_and_completed_without_writing(
     sent = requests[0]
     assert "DRH" in sent["instructions"]  # the default prompt is the instructions
     assert str(drh.id) in sent["input"]
-    assert db_session.scalar(select(Role).where(Role.id == drh.id)).label == "Dir R.Humaine"
+    assert db_session.scalars(select(Role).where(Role.id == drh.id)).one().label == "Dir R.Humaine"
 
 
 def test_apply_renames_merges_and_moves_the_references(
@@ -118,7 +118,7 @@ def test_apply_refuses_two_groups_with_the_same_final_label(
 
     assert response.status_code == 422, response.text
     db_session.expire_all()
-    assert db_session.get(Role, first.id).label == "Alpha"
+    assert db_session.get_one(Role, first.id).label == "Alpha"
 
 
 def test_proposal_needs_the_ai_to_be_configured(client: TestClient, db_session: Session) -> None:

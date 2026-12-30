@@ -17,6 +17,7 @@ Session-protected like every feature route (CSRF on PUT/POST); a person only.
                                              `{ok, code, events[]}`; also the MCP tool
                                              `viper_list_calendly_appointments`;
 - `POST /settings/integrations/calendly/check` « Tester le jeton »: `GET /users/me`;
+- `POST /settings/integrations/calendly/availability` check a draft link on seven Paris dates;
 - `POST /settings/integrations/openai/check` « Tester la clé »: one `GET /models/{model}` with the
                                              saved key (no token generated); answers the outcome;
 - `POST /settings/integrations/humanizer/check` « Tester la clé » HumanGPT: `GET /v1/usage` with
@@ -34,7 +35,7 @@ settings changed since `version` was read), 403 `human_actor_required`. A save i
 import logging
 import re
 import time
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -47,7 +48,7 @@ from app.core.actor import ActorContext, ActorType
 from app.core.config import Settings
 from app.services import audit, humanizer
 from app.services.audit import AuditAction
-from app.services.calendly import CalendlyClient, CalendlyError, list_appointments
+from app.services.calendly import BookingReport, CalendlyClient, CalendlyError, list_appointments
 from app.services.contact_dispatch_state import DispatchReason, dispatch_state, sending_reason
 from app.services.contact_dispatch_worker import ContactDispatcher
 from app.services.errors import ActorNotAllowedError, MailGenerationError
@@ -467,6 +468,39 @@ def check_calendly(request: Request, actor: CurrentActor) -> CalendlyCheckOut:
     account = " · ".join(str(me[key]) for key in ("name", "email") if me.get(key)) or None
     logger.info("integrations.calendly_check_ok elapsed_ms=%s by=%s", elapsed, actor.id)
     return CalendlyCheckOut(ok=True, code=None, account=account, elapsed_ms=elapsed)
+
+
+class BookingIn(BaseModel):
+    link: str = Field(max_length=2048)
+    start: date
+
+
+class BookingOut(BaseModel):
+    code: str | None = None
+    report: BookingReport | None = None
+
+
+@router.post("/calendly/availability")
+def calendly_availability(body: BookingIn, request: Request, actor: CurrentActor) -> BookingOut:
+    settings: Settings = request.app.state.settings
+    token = settings.calendly_api_token
+    if token is None:
+        return BookingOut(code="calendly_not_configured")
+    client = CalendlyClient(
+        token.get_secret_value(), transport=getattr(request.app.state, "calendly_transport", None)
+    )
+    try:
+        report = client.booking_week(body.link, body.start)
+    except CalendlyError as error:
+        logger.warning("integrations.calendly_availability_failed code=%s", error.code)
+        return BookingOut(code=error.code)
+    logger.info(
+        "integrations.calendly_availability status=%s count=%d by=%s",
+        report.status,
+        report.count,
+        actor.id,
+    )
+    return BookingOut(report=report)
 
 
 class CalendlyInviteeOut(BaseModel):

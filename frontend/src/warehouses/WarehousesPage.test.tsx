@@ -9,6 +9,24 @@ const ROW: Warehouse = { id: '00000000-0000-7000-a000-000000000001', version: '2
 const API = { ...SHELL_API, 'GET /api/warehouses/counts': [200, { warehouses: 1, contacts: 1, to_contact: 0 }], 'GET /api/warehouses/company-proposals': [200, []], 'GET /api/warehouses/00000000-0000-7000-a000-000000000001/people': [200, { company_id: null, company_name: null, people: [] }] } as const
 
 describe('Warehouse directory', () => {
+  it('only deletes a confirmed version and explains a blocking historical mail', async () => {
+    let version = ''
+    const calls = stubApi({ ...API, 'GET /api/warehouses': [200, { items: [ROW], total: 1 }],
+      [`GET /api/warehouses/${ROW.id}`]: [200, ROW],
+      [`DELETE /api/warehouses/${ROW.id}`]: (url) => {
+        version = url.searchParams.get('version') ?? ''
+        return [409, { detail: { code: 'in_use', usage: { warehouse_drafts: 1 } } }]
+      } })
+    renderApp('/prospection?entity=warehouse')
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier Entrepôt Exemple' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Supprimer' }))
+    const confirmation = within(screen.getByRole('dialog', { name: 'Supprimer « Entrepôt Exemple » ?' }))
+    expect(confirmation.getByText(/les interlocuteurs inscrits/i)).toBeVisible()
+    expect(calls.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false)
+    await userEvent.click(confirmation.getByRole('button', { name: 'Supprimer définitivement' }))
+    expect(await confirmation.findByRole('alert')).toHaveTextContent('Un ancien courrier')
+    expect(version).toBe(ROW.version)
+  })
   it('filters warehouses on several prospecting categories, applied by « Valider », and removable chips', async () => {
     let category: string[] = []
     stubApi({ ...API, 'GET /api/warehouses': (url) => { category = url.searchParams.getAll('category'); return [200, { items: [ROW], total: 1 }] } })

@@ -60,6 +60,22 @@ describe('OAuthConsentPage', () => {
     })
   })
 
+  it('delegates optional rights separately, without granting them by default', async () => {
+    const fetchMock = stubApi({
+      ...SHELL_API, [`GET ${PATH}`]: [200, { ...REQUEST, may_delegate_records: true }],
+      [`POST ${PATH}/approve`]: [403, { detail: { code: 'forbidden' } }],
+    })
+    renderApp(`/autoriser?demande=${REQUEST.id}`)
+    const write = await screen.findByRole('checkbox', { name: /Créer et modifier/ })
+    expect(write).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Supprimer définitivement/ })).not.toBeChecked()
+    await userEvent.click(write)
+    await userEvent.click(screen.getByRole('button', { name: 'Autoriser' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Votre rôle')
+    expect(fetchMock.mock.calls.find(([url]) => url.endsWith('/approve'))?.[1]?.body)
+      .toBe('{"write_records":true,"delete_records":false}')
+  })
+
   it('says when the request expired', async () => {
     stubApi({ ...SHELL_API, [`GET ${PATH}`]: [404, { detail: { code: 'oauth_request_unavailable' } }] })
 

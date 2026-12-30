@@ -102,8 +102,13 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.actor import ActorContext, ActorType
 from app.core.config import Settings, allowlist_permits
 from app.core.contact_steps import MAX_FOLLOW_UPS_LIMIT
-from app.models import ContactMessage, ContactSequence, ContactTracking, Prospect
-from app.models.enums import ContactabilityStatus, ContactMessageStatus, SendSource
+from app.models import ContactMessage, ContactSequence, ContactTracking, Email, Prospect
+from app.models.enums import (
+    ContactabilityStatus,
+    ContactMessageStatus,
+    SendSource,
+    VerificationStatus,
+)
 from app.services import app_settings, audit, eligibility, email_identity, warehouse_history
 from app.services.audit import AuditAction, AuditContext, AuditSource
 from app.services.contact_message_cancellation import (
@@ -620,6 +625,17 @@ class Dispatcher:
         recipients = [*message.to_recipients, *message.cc_recipients, *message.bcc_recipients]
         if not allowlist_permits(self.config.allowlist, recipients):
             return RECIPIENT_NOT_ALLOWED
+        # A primary address can have been invalidated after preview or scheduling.
+        if session.scalar(
+            select(Email.id)
+            .where(
+                Email.prospect_id == message.prospect_id,
+                Email.address.in_(recipients),
+                Email.verification_status == VerificationStatus.INVALID,
+            )
+            .limit(1)
+        ):
+            return "send_invalid_recipient"
         copies = [*message.cc_recipients, *message.bcc_recipients]
         if email_identity.message_doubts(
             session, message.prospect_id, message.to_recipients, copies

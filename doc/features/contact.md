@@ -19,56 +19,86 @@ Every endpoint below requires a session; `PUT`/`POST` also the CSRF header (`X-C
 shared shape `{"detail": {"code": "...", "message": "...", ...}}`; a malformed request (unknown field, wrong type,
 missing `expected_revision`, naive `scheduled_at`, unknown step/counter) is FastAPI's 422 `{"detail": [...]}`.
 
-## Commercial views (`/contact?view=…`, Slice S3)
+## Suivi and contact status
 
-The page opens on **capsules**, each one list; the URL holds the state (`view`, `week`, `q`, `status`, `company`,
-`prospect`), so Home and bookmarks deep-link. Defaults are omitted; no `view` = `to_contact`. The former
-`section=CONTACTES` still opens `contacted`.
+`/contact` opens **Suivi des envois**. A separate link opens each prospect list. On narrow screens the six
+navigation links wrap in two columns. Legacy `section=CONTACTES` links still open the contacted list.
+Obsolete week, overdue and numbered follow-up links no longer present deadlines.
 
-| `view=` | Capsule | List (`GET /contact/prospects`) | Figure |
-|---|---|---|---|
-| `to_contact` | À contacter | `category=to_send&rank=0` (+ `week=YYYY-Www`) | dashboard `to_send.groups[rank 0].count` |
-| `follow_ups` | Relances à faire | `category=to_send`, rows with `next_step != contact` (client-side) | `to_send.total - groups[0].count` |
-| `overdue` | En retard | `category=to_send`, rows planned before this week's Monday (client-side) | `to_send.overdue` |
-| `contacted` | Contactés | `category=contacted` (+ chart) | `categories[contacted]` |
-| `responses` | Réponses | `category=response_received` | `categories[response_received]` |
-| `appointments` | RDV pris | `category=appointment_obtained` | `categories[appointment_obtained]` |
-| `mail_errors` | Erreurs mail | `category=email_error` | `categories[email_error]` |
+| View | Label | Category on `/api/contact/prospects` |
+|---|---|---|
+| `to_contact` | À contacter | `to_contact` |
+| `contacted` | Déjà contacté | `contacted` |
+| `responses` | Réponses | `response_received` |
+| `appointments` | RDV pris | `appointment_obtained` |
+| `mail_errors` | Erreurs mail | `email_error` |
 
-`week` (only with `to_contact`) lists the people due in a coming ISO week. Not shown, because no contract backs
-them: quotes/opportunities and an « inactive » counter. A figure the dashboard does not carry renders « — ». The
-capsule figures come from `GET /contact/dashboard` (not narrowed by the search box); `to_send` is read through the local
-adapter `contact/commercialModel.ts` until the shared API type (Slice 01) declares it. The follow-ups and overdue
-lists narrow `to_send` client-side (the backend has no such category), so with a search or filter their size is the
-number of rows shown. The workbench's Previous/Next walks the active view.
+`PATCH /api/prospects/{id}/contact-status` accepts `{"status":"contacted","version":"…"}` or
+`"to_contact"`. The version comes from the prospect detail. Stale writes return 409. This changes only
+the audited manual decision and its timestamp. The decision creates no message, sequence, scheduled
+send or delivery timestamp. It leaves existing sends, schedules, exclusions, responses and appointments
+intact. A subsequent confirmed send supersedes a manual reset. A historical import of an earlier send
+does not supersede it. A response or appointment by itself proves no send.
 
-## Contact page: contacted prospects
+The green **À contacter** list covers eligible neutral people without the contacted flag or an open
+mail error, regardless of cohort. The blue **Déjà contacté** list uses the shared `contacted_sql()`
+predicate, including manual decisions and recorded sends across campaigns. The lists, company choices
+and counters use the same category predicate. A manually contacted person can be in this list without
+contributing to any send statistic. Exclusions stay visible separately and keep their blocking effect.
 
-The **Contacts** landing page keeps `/contact` and the existing shell/navigation routes. It shows a five-bar
-chart, search, status and company filters, then the list of the active view (see above; **Prospects contactés** is `view=contacted`).
-Rows are compact, with on-demand inline details (real prospect coordinates and complete sequence history),
-the existing workbench, and links to the prospect editor. The Add contact button opens the existing creation
-flow at `/prospection?prospect=new`. Pagination remains 200 prospects per page.
+### GET /api/contact/sent
 
-`GET /api/contact/overview` uses the same search/company/commercial-state/level predicates as
-`GET /api/contact/prospects?category=contacted`. Its histogram partitions each prospect once by the latest
-recorded send across all sequences: Contact, R1, R2 (old R3/R4 sends count in the last bar, « R2 et au-delà »). The bars have no visible category labels;
-their accessible descriptions identify the actual steps. Zero means a real zero, never a demo value.
+The journal includes confirmed VIPER messages, manually declared sends, imported Infomaniak messages and warehouse drafts with
+an actual send date. Inferred Excel and migration dates stay in their source history. The journal
+retains the message subject, body, destination address and time alongside the recipient, company and job.
+Unavailable values are identified explicitly. Each prospect reply timestamp or reported e-mail error is
+associated with the most recent preceding send for that person. This is a match by time, not a message
+thread. The detail shows the source and time of the report.
 
-Each bar's old date annotation is displayed read-only as a historical marker. It is not a send date or a
-scheduling control and does not affect individual messages, due dates or the dispatcher. Existing marker
-values remain stored in the audited `contact.chart.date_<slot>` settings and are not erased.
-The list's `last_contact_at` reads the latest real send or recorded response, including previous sequences.
+Filters include `q`, inclusive dates `start` / `end`, `signal=reply|error|none`, `period=day|week|month`,
+`limit` and `offset`. The response contains `items`, `total` and `periods` over the entire filtered selection
+before pagination. Calendar grouping uses Europe/Paris and weeks begin on Monday. Filters and page stay
+in the URL while opening a prospect for an optional follow-up.
 
-A prospect belongs to it once at least one message is recorded as `sent`, including an imported/manual send or
-one in a previous sequence. Drafts, validated, scheduled and cancelled messages do not qualify. Subsequent
-cohort changes/removal, replies, appointments or other commercial states do not erase that contact history.
-The workbench and its message actions remain available from the list and direct prospect links.
+### On-demand Infomaniak synchronization
 
-The Contacts-only palette and responsive shell overrides live in `contact/contacts-crm.css`; other routes retain
-their styles. On small screens the chart scrolls horizontally with dates aligned beneath their respective bars.
-Validation: `tests/test_contact_presentation.py`, Contact page component tests and `e2e/contact-crm.spec.ts`
-(real API, dedicated synthetic E2E database, desktop/mobile screenshots).
+An organisation or platform administrator opens **Synchroniser Infomaniak** in Suivi, enters one
+verified address and optionally narrows the period. Search requires an active verified address
+belonging to a single prospect in the same organisation, without identity doubt or linked member
+account. An administrator reviews each plain-text message before choosing **Ajouter au Suivi**.
+This shares its contents with the VIPER team. The mailbox connection is the one configured in
+Settings > Connexions. No background polling, mailbox writes, attachments or inbox import.
+
+`POST /api/contact/sent/infomaniak` uses the session and CSRF header for every request.
+The `search` action sends `address` and optional inclusive `start` / `end` dates. VIPER calls
+`infomaniak.mail.search` only for Sent, without grouping conversations, up to 100 results.
+Narrow the dates if the limit is reached. Only single-recipient matches with a reliable date
+appear. `preview` adds the returned `key`. `import` also requires the preview's `revision`.
+Both resolve the message from a fresh search, read it using the server-selected folder and UID
+and verify the envelope again. A changed message requires a fresh preview. Search results and
+previews stay outside the journal. Only sanitized plain text can be shared.
+
+A confirmed import writes `infomaniak_sends` (migration 0070) and an identifiers-only audit event.
+The table is excluded from the database explorer. Duplicate protection covers confirmed sends to
+the same person or address less than a minute apart, or less than 15 minutes apart with the same
+subject, to accommodate a delay between sending and VIPER confirmation. This conservative rule may
+skip two similar genuine sends. The original delivery date drives the journal, statistics and
+contact status. A later manual status reset takes precedence. The import protects the prospect
+from deletion, leaves sequences and scheduled messages unchanged and creates no follow-up.
+An administrative reset that would erase imported sends fails with 409 before deleting any row.
+Oppositions remain protected under the existing reset policy.
+
+### Manual follow-ups
+
+The workbench displays *Contact* and an optional *Relance manuelle* alongside any other saved drafts.
+Only a first contact may use automatic draft generation on arrival. Follow-up generation requires an explicit
+request. The person validates and schedules each outgoing message. The action **Préparer un nouveau message**
+calls `POST /api/contact/{prospect_id}/prepare` only when needed. It opens an internal message container for
+an eligible person without one, or renews an exhausted one, and sends nothing. Prior sends remain visible.
+
+The existing planning and recovery APIs below support older clients. Contact no longer mounts the recovery
+panel, requests its list or presents theoretical milestones. Warnings about concrete delivery risks and
+confirmation checks before rescheduling remain in the editor.
 
 ## Cohorts, sequences and alerts (sequences rework)
 
@@ -305,7 +335,7 @@ A sequence is **three e-mails at most** (confirmed 2026-11-27; `contact_steps.MA
 - « Max relances » can only lower it (0-2, 422 above). A stored value above 2 reads as 2 (Python and SQL twins).
 - R2 sent = « Relance terminée »: nothing due, nothing prepared, scheduled, drafted by the AI or marked as sent after
   it, from the UI, the API or MCP.
-- Old R3/R4 **sends** stay in history (editor tab, history, chart bar « R2 et au-delà »).
+- Old R3/R4 **sends** stay in history.
 - Migration `0062` cancels the unsent messages beyond R2 (`cancel_reason = sequence_limit`, audited), queues their
   Infomaniak draft for deletion, keeps a scheduled one's moment in the `missed_*` trace (lists say « R3 · Annulé ») and
   lowers a stored setting. A message claimed by the dispatcher at that time is left alone: a person settles it, and
@@ -946,8 +976,7 @@ recorded send. Every schedule path (editor, series, bulk) refuses 409 `sent_chec
 `sent_check_confirmed` **on that message** — for its own doubt or one of a former sequence of the prospect;
 `schedule-cohorts` counts them in `to_check`. Deleting a doubtful message needs the same confirmation.
 
-**Recovery** (a person only, never automatic; `services/contact_unsent.py`; Contact › « Envois à reprendre »:
-« Peut-être partis », « Mails non partis », « Brouillons introuvables »; each confirmation lists the mails it covers):
+**Recovery** is available through the human-only API in `services/contact_unsent.py`.
 
 | Endpoint | Effect |
 |---|---|
@@ -1044,24 +1073,8 @@ sequence), only read or cancelled.
 
 ## Contact page (UI, Slice S4)
 
-`/contact` (`frontend/src/contact/`), in the navigation as *Contact* (Mail icon); `/exploitation` redirects to it.
-Visual pattern: `doc/design/design-system.md` § *Contact page*. API module: `frontend/src/api/contact.ts`.
-
-> **Outdated until Slice S5 of the sequences rework.** This section describes the page built in the Contact port.
-> Since S3 the API answers the weekly planning above (`to_send`, `levels`, `categories`, `cohorts`; lists by
-> `category`/`rank`/`level`) — the former `counts`/`counter`/`state` and the `contact`/`r1`/`r2`-only `messages` map
-> are gone, so the page's counters and list do not work until S5 rebuilds them.
-
-### List view
-
-| Part | Behaviour |
-|---|---|
-| Counters | `GET /api/contact/dashboard?q=` — group *Cette semaine*: *À traiter cette semaine* (the union), *Premier contact*, *Relances*, *Revues R2*; group *Résultats*: *RDV pris*. Each card is a toggle filter (`aria-pressed`, check mark): it sets `counter`, puts the week on *Toutes les semaines* and the state on *Tous les états*, so the list equals the card (overdue weeks included); pressing it again returns to the default. A card never changes a state. |
-| Toolbar | Search (debounced, `q` in the URL, also narrows the counters); *Semaine*: *Cette semaine (S40)* by default — the page sends the dashboard's `current_week` (the API has no default week; the list waits for it) —, the weeks of `weeks` (*S42 · lun. 12 oct. 2026 (3)*), *Toutes les semaines*; *État*: every Contact state but *Ignoré*. |
-| Heading | The counter's label (or *Planning de contact*), the total, and one sentence of what the list holds. *Réinitialiser* when anything narrows it. |
-| Rows | Compact person cards: initials, name (the card's link), role · title, company · primary e-mail (or *Pas d'e-mail principal*); the state badge (none for *Aucun état*) and the week badge, *Échu* when a follow-up's week is past; *À préparer : Premier contact / Relance R1 / Relance R2 / Revue après R2* (`next_step`); the three messages' statuses (*Contact Envoyé · R1 Brouillon · R2 Vide*), or *Aucun message préparé*. ↑/↓/Home/End move between people. |
-| URL | `counter`, `week` (`all` or `2026-W41`; absent = this week), `state`, `q`, `page`, `prospect` (`contact/criteria.ts`); malformed values fall back to their default. Pages of 50. |
-| States | Loading line, counters or list failure with the server's message and *Réessayer*, empty week (*Aucun prospect planifié cette semaine…*, or — when « À traiter » still counts people of past weeks — *… N prospects de semaines passées restent à traiter* with *Voir « À traiter cette semaine »*) vs no match. A URL week equal to the current one shows as *Cette semaine*. |
+The [journal and list views](#suivi-and-contact-status) share the workbench. The contacts list opens
+the full prospect on demand. Only actual scheduled times appear on list rows.
 
 ### Workbench (`?prospect=<id>`)
 
@@ -1083,9 +1096,8 @@ load in parallel.
   *RDV pris* and *Ignoré* ask for a confirmation first (unsent messages cancelled, week removed, *Ignoré* final). The
   answer is said: *Suivi enregistré. 2 messages non envoyés annulés.*, plus a warning when `in_flight_messages` > 0
   (already leaving, may still go). A version conflict reloads the sheet.
-- **Right — mail sequence** (`MailSequence.tsx`, `MailEditor.tsx`, rules in `mailModel.ts`): tabs *Contact / R1 /
-  R2* (shared `Tabs` primitive), each with its status badge (*Vide*, *Brouillon*, *Validé*, *Programmé*, *Envoyé*,
-  *Annulé*); the tab of the next step opens first (R1 after *Contacté*, R2 after *R1*). The editor: *De* (prefilled
+- **Right — messages** (`MailSequence.tsx`, `MailEditor.tsx`, rules in `mailModel.ts`). The editor
+  presents the message status separately from the person's contact status. The fields include *De* (prefilled
   with `defaults.from_email`), *À* (prefilled with the primary e-mail), *Cc*, *Cci* (several addresses separated by
   commas; De and À each on a full row, Cc and Cci side by side), *Objet*, *Corps*; a status sentence that takes the focus
 after a confirmed action (the action's button is gone); a status sentence (*Validé par … : prêt à être programmé.*, *Programmé pour le …*,
@@ -1350,11 +1362,9 @@ settled, no message of the prospect is scheduled, by any path (single, series, r
 draft): 409 `earlier_send_unconfirmed`, which no sent-items confirmation overrides. The
 dispatcher sends back to Validé (`send_earlier_unconfirmed`) every scheduled mail of a
 prospect holding, in another sequence, a claimed send or a doubt nobody confirmed since, due
-or not, before it reconciles. The locked mail is listed in « Envois à reprendre »; it is
-settled by the reconciliation, or there by a person (« pas parti » after the claim's delay).
+or not, before it reconciles. A locked message is settled by reconciliation or by a person after the claim delay.
 
-**Recording a send the sheet cannot** (`POST /contact/unsent/record-sent`, « Marquer comme
-envoyé » on the row of « Envois à reprendre »): an **existing** unsent message that may have
+**Recording a send the sheet cannot** (`POST /contact/unsent/record-sent`): an **existing** unsent message that may have
 left or whose send is unconfirmed, beyond R2 or of a former contact week. It
 becomes `sent` (`manual`, dated at the attempt); nothing is sent and no message is created.
 The rows of that list are keyed by message: an old week's mail and the current one of the same

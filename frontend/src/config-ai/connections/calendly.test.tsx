@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
@@ -86,6 +86,47 @@ describe('Calendly connection', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Tester' }))
 
     expect(await dialog.findByText(/Calendly refuse ce jeton/)).toBeInTheDocument()
+  })
+
+  it('checks a future week and verifies a replacement before the user saves it', async () => {
+    const url = 'https://calendly.com/test/future'
+    const saved = integrations({ contact_booking_url: { value: 'https://calendly.com/test/old' } }, { calendly_api_token: SAVED.calendly_api_token })
+    const api = stub({
+      initial: saved,
+      booking: ({ start, link }) => ({
+        code: null,
+        report: {
+          status: link === url ? 'available' : 'empty',
+          choices: [{ name: 'Échange', url }],
+          first: link === url ? `${start}T09:00:00Z` : null, count: link === url ? 1 : 0,
+          unavailable: 1, reasons: ['CALENDAR'],
+        },
+      }),
+    })
+    renderApp('/config-ai/connections')
+    const dialog = await openConnection('Calendly', 'Lien de rendez-vous')
+    const day = dialog.getByLabelText('Premier jour')
+    fireEvent.change(day, { target: { value: '2040-01-03' } })
+    await userEvent.click(dialog.getByRole('button', { name: 'Vérifier les créneaux' }))
+    expect(await dialog.findByText(/Aucun créneau disponible/)).toBeInTheDocument()
+    expect(dialog.getByText(/conflit avec un calendrier connecté/)).toBeInTheDocument()
+    await userEvent.selectOptions(dialog.getByRole('combobox', { name: 'Liens actifs du compte' }), url)
+    expect(await dialog.findByText(/1 créneau disponible.*3 janvier 2040/)).toBeInTheDocument()
+    expect(api.puts).toHaveLength(0)
+    fireEvent.change(day, { target: { value: '2040-02-01' } })
+    expect(dialog.queryByText(/1 créneau disponible/)).not.toBeInTheDocument()
+    await userEvent.click(dialog.getByRole('button', { name: 'Enregistrer' }))
+    expect(await dialog.findByText(/Lien enregistré/)).toBeInTheDocument()
+    expect(api.puts.at(-1)).toEqual({ version: 0, contact_booking_url: url })
+  })
+
+  it('reports a failed availability check without changing the saved link', async () => {
+    const api = stub({ initial: SAVED, booking: () => ({ code: 'calendly_unreachable', report: null }) })
+    renderApp('/config-ai/connections')
+    const dialog = await openConnection('Calendly', 'Lien de rendez-vous')
+    await userEvent.click(dialog.getByRole('button', { name: 'Vérifier les créneaux' }))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Calendly ne répond pas')
+    expect(api.puts).toHaveLength(0)
   })
 
   it('keeps the booking link in its own tab and saves it', async () => {

@@ -1,11 +1,12 @@
-import { AlertIcon, CalendarIcon, CheckCircleIcon, ClockIcon, type IconComponent, MailIcon, RepeatIcon, UsersIcon } from '../ui/icons'
-import { KpiCard, type KpiTone, KpiGrid } from '../ui/KpiCard'
-import { type Capsule, type ContactViewKey, VIEW_META } from './commercialModel'
+import { Link } from 'react-router'
+
+import { AlertIcon, CalendarIcon, CheckCircleIcon, HistoryIcon, type IconComponent, MailIcon, UsersIcon } from '../ui/icons'
+import type { buildCapsules, ContactViewKey } from './commercialModel'
 import { contactHref } from './criteria'
 
 interface ContactCapsulesProps {
-  capsules: Capsule[]
-  active: ContactViewKey
+  capsules: ReturnType<typeof buildCapsules>
+  active: ContactViewKey | null
   loading: boolean
   error: boolean
   onRetry: () => void
@@ -13,37 +14,30 @@ interface ContactCapsulesProps {
 
 const ICONS: Record<ContactViewKey, IconComponent> = {
   to_contact: MailIcon,
-  follow_ups: RepeatIcon,
-  overdue: ClockIcon,
   contacted: CheckCircleIcon,
   responses: UsersIcon,
   appointments: CalendarIcon,
   mail_errors: AlertIcon,
 }
 
-// The tone only colours what asks something (late, errors) or is good (replies, appointments); the rest stays green.
-const TONES: Record<Capsule['tone'], KpiTone> = { info: 'default', neutral: 'default', warning: 'warning', danger: 'danger', success: 'success' }
+const NUMBER = new Intl.NumberFormat('fr-FR')
 
-// One capsule = one list: the figure is the list's size, the click opens the list (and the URL says which). They are the
-// shared KpiCards, like the Prospection counters.
 export function ContactCapsules({ capsules, active, loading, error, onRetry }: ContactCapsulesProps) {
   return (
     <nav className="contact-capsules" aria-label="Suivi commercial">
-      <KpiGrid columns={4} label="Compteurs de contact">
-        {capsules.map((capsule) => (
-          <KpiCard
-            key={capsule.key}
-            label={capsule.label}
-            icon={ICONS[capsule.key]}
-            value={capsule.count}
-            note={capsule.hint}
-            hint={VIEW_META[capsule.key].title}
-            tone={TONES[capsule.tone]}
-            active={capsule.key === active}
-            to={contactHref({ view: capsule.key })}
-          />
-        ))}
-      </KpiGrid>
+      <div className="contact-views">
+        <Link to="/contact" aria-current={active === null ? 'page' : undefined}>
+          <HistoryIcon size={18} /> Suivi
+        </Link>
+        {capsules.map(({ key, label, count }) => {
+          const Icon = ICONS[key]
+          return (
+            <Link key={key} to={contactHref({ view: key })} data-view={key} aria-current={active === key ? 'page' : undefined}>
+              <Icon size={18} /> {label} <strong>{count === null ? '—' : NUMBER.format(count)}</strong>
+            </Link>
+          )
+        })}
+      </div>
       {loading && <p className="contact-capsules__state" role="status">Chargement des compteurs…</p>}
       {error && (
         <p className="contact-capsules__state" role="alert">

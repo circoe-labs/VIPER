@@ -4,7 +4,7 @@ from fastapi import APIRouter, status
 from pydantic import BaseModel
 
 from app.api.dependencies import AuthDep, CurrentActor, SessionDep
-from app.api.errors import refusal
+from app.api.errors import business_errors, refusal
 from app.models.organizations import OrganizationRole
 from app.services.prospecting_reset import reset_prospecting_data
 
@@ -39,7 +39,8 @@ def reset_prospecting(
             "confirmation_required",
             "Confirmation explicite requise pour réinitialiser les données de prospection.",
         )
-    result = reset_prospecting_data(session, actor)
+    with business_errors():
+        result = reset_prospecting_data(session, actor)
     return ResetOut(
         prospects_deleted=result.prospects_deleted,
         prospects_preserved_do_not_contact=result.prospects_preserved,

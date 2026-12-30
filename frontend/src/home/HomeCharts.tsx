@@ -123,7 +123,7 @@ function BaseChart({ totals }: { totals: ConversionTotals }) {
     <ChartCard
       className="home-chart--base"
       title="Répartition de la base"
-      tip="Toutes les personnes de la base, classées une seule fois : rendez-vous pris, ignorées (ont décliné, ou sont allées jusqu’à la dernière relance sans répondre), contactées, non contactées. Photo de la base aujourd’hui, pas une somme des semaines."
+      tip="Toutes les personnes de la base, classées une seule fois : rendez-vous pris, écartées (opposition, refus ou défaillance), contactées, non contactées. Photo de la base aujourd’hui, pas une somme des semaines."
     >
       <div className="gauges gauges--single">
         <PieChart
@@ -145,22 +145,18 @@ function BaseChart({ totals }: { totals: ConversionTotals }) {
 function PipelineChart({ metrics, incomplete }: { metrics: WeeklyMetrics; incomplete: number | undefined }) {
   const stock = metrics.contact_stock
   const context = { weekStart: metrics.week_start }
-  const onTime = Math.max(0, stock.follow_up_to_send - stock.follow_up_overdue)
   const rows = [
-    { key: 'to_contact', label: 'À contacter', parts: [{ label: 'À contacter', value: stock.first_contact_to_send, color: 'var(--color-info-fg)' }], href: HOME_DESTINATIONS.to_contact(context) },
-    {
-      key: 'due', label: 'Relances dues', href: HOME_DESTINATIONS.due(context),
-      parts: [{ label: 'Dans les temps', value: onTime, color: 'var(--color-warning-fg)' }, { label: 'En retard', value: stock.follow_up_overdue, color: 'var(--color-danger-fg)' }],
-    },
+    { key: 'to_contact', label: 'À contacter', parts: [{ label: 'À contacter', value: stock.to_contact, color: 'var(--color-success-fg)' }], href: HOME_DESTINATIONS.to_contact(context) },
+    { key: 'contacted', label: 'Déjà contacté', parts: [{ label: 'Déjà contacté', value: stock.contacted, color: 'var(--color-info-fg)' }], href: HOME_DESTINATIONS.contacted(context) },
     ...(incomplete === undefined ? [] : [{ key: 'incomplete', label: 'Fiches incomplètes', parts: [{ label: 'Incomplètes', value: incomplete, color: 'var(--color-violet-fg)' }], href: HOME_DESTINATIONS.incomplete(context) }]),
   ]
   return (
     <ChartCard
       className="home-chart--pipeline"
-      title="À traiter"
-      tip="Ce qui attend une action aujourd’hui : premiers contacts à envoyer, relances dues (dont celles en retard) et fiches prospects incomplètes. Cliquez une barre pour ouvrir la liste."
+      title="Prospects"
+      tip="Cliquez sur une barre pour ouvrir la liste des prospects correspondants."
     >
-      <HorizontalBars caption="À traiter" rows={rows} />
+      <HorizontalBars caption="Prospects" rows={rows} />
     </ChartCard>
   )
 }

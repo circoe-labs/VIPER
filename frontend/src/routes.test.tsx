@@ -14,7 +14,7 @@ const url = (id: HomeCardId) => new URL(HOME_DESTINATIONS[id](CONTEXT), 'http://
 // Every Home descriptor must be read back by the page it leads to (frozen params, Slice 05).
 describe('Home descriptors are understood by their destination page', () => {
   it('Contact cards use `view=`, never the retired `status=`', () => {
-    const expected = { appointments: 'appointments', to_contact: 'to_contact', due: 'follow_ups' } as const
+    const expected = { appointments: 'appointments', to_contact: 'to_contact', contacted: 'contacted' } as const
     for (const [id, view] of Object.entries(expected)) {
       const target = url(id as HomeCardId)
       expect(target.pathname).toBe('/contact')
@@ -60,7 +60,7 @@ describe('bookmarks and legacy paths', () => {
 
   it('keeps /contact?section=CONTACTES and /prospection?segment= readable', () => {
     expect(parseContact(new URLSearchParams('section=CONTACTES')).view).toBe('contacted')
-    expect(parseProspection(new URLSearchParams('segment=due')).segment).toBe('due')
+    expect(parseProspection(new URLSearchParams('segment=due')).segment).toBe('to_contact')
   })
 })
 

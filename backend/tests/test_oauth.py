@@ -62,7 +62,9 @@ def authorize(anonymous: TestClient, client_id: str, challenge: str, **extra: st
 def approve(client: TestClient, request_id: str) -> str:
     response = client.post(f"/api/oauth/requests/{request_id}/approve")
     assert response.status_code == 200, response.text
-    redirect = urlsplit(response.json()["redirect"])
+    location = response.json()["redirect"]
+    assert isinstance(location, str)
+    redirect = urlsplit(location)
     assert f"{redirect.scheme}://{redirect.netloc}{redirect.path}" == REDIRECT
     query = parse_qs(redirect.query)
     assert query["state"] == ["etat-123"]

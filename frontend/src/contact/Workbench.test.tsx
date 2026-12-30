@@ -49,7 +49,7 @@ function open(detail: Prospect, messages: Partial<Record<MessageStep, Message>> 
 }
 
 function tab(step: string) {
-  return within(screen.getByRole('tablist', { name: 'Étapes de la séquence' })).getByRole('tab', { name: new RegExp(`^${step}`) })
+  return within(screen.getByRole('tablist', { name: 'Messages et relances facultatives' })).getByRole('tab', { name: new RegExp(`^${step}`) })
 }
 
 function field(name: string) {
@@ -89,6 +89,30 @@ function announced() {
 }
 
 describe('Contact workbench', () => {
+  it('only prepares an optional message after a click when there is no campaign', async () => {
+    const detail = person({ contact_status: 'contacted' })
+    const { api } = open(detail, {}, { sequences: { [detail.id]: { sequence_id: null, next_step: null, closed: true } } })
+    const button = await screen.findByRole('button', { name: 'Préparer un nouveau message' })
+    expect(api.requests.some(({ method }) => method === 'POST')).toBe(false)
+    expect(screen.queryByText(/Séquence close par/)).toBeNull()
+    await userEvent.click(button)
+    expect(await screen.findByRole('textbox', { name: 'Objet' })).toBeEnabled()
+    expect(api.requests.filter(({ method }) => method === 'POST').map(({ path }) => path)).toEqual([`/api/contact/${detail.id}/prepare`])
+  })
+
+  it('changes only the manual contact decision, keeping all drafts untouched', async () => {
+    const detail = person({ contact_status: 'to_contact' })
+    const { api } = open(detail)
+    const control = await screen.findByRole('combobox', { name: 'Statut de contact' })
+    await userEvent.selectOptions(control, 'contacted')
+    expect(await screen.findByText('Statut enregistré.')).toBeVisible()
+    expect(control).toHaveValue('contacted')
+    const writes = api.prospects.requests.filter((request) => request.method !== 'GET')
+    expect(writes).toMatchObject([{ method: 'PATCH', path: `/api/prospects/${detail.id}/contact-status`, body: { status: 'contacted', version: detail.version } }])
+    expect(api.requests.some(({ method }) => method === 'POST')).toBe(false)
+  })
+
+
   it('shows the prospect sheet on the left, read-only, with a link to the full record', async () => {
     const detail = person({ contactability_status: 'contactable' })
     open(detail)
@@ -203,7 +227,7 @@ describe('Contact workbench', () => {
     await userEvent.type(screen.getByLabelText('Date d’envoi'), day)
     await userEvent.type(screen.getByLabelText('Heure'), '09:30')
     // The typed moment survives a tab switch.
-    await userEvent.click(tab('R1'))
+    await userEvent.click(tab('Relance manuelle'))
     await userEvent.click(tab('Contact'))
     await userEvent.click(screen.getByRole('button', { name: 'Programmer…' }))
     expect(screen.getByLabelText('Date d’envoi')).toHaveValue(day)
@@ -345,7 +369,7 @@ describe('Contact workbench', () => {
     await userEvent.click(field('Corps'))
     await userEvent.tab()
     await userEvent.type(field('Objet'), 'X{Backspace}')
-    await userEvent.click(screen.getByRole('tab', { name: /^R1/ }))
+    await userEvent.click(screen.getByRole('tab', { name: /^Relance manuelle/ }))
     await userEvent.click(await screen.findByRole('tab', { name: /^Contact/ }))
     await new Promise((resolve) => window.setTimeout(resolve, AUTOSAVE_DELAY_MS + 200))
     expect(api.requests.filter((request) => request.method !== 'GET')).toHaveLength(0)
@@ -356,25 +380,25 @@ describe('Contact workbench', () => {
   it('shows an old R3 kept in the history as read-only: nothing to write, validate or schedule', async () => {
     const detail = person()
     open(detail, {
-      r3: message('r3', 'cancelled', { prospect_id: detail.id, cancel_reason: 'sequence_limit' }),
+      r3: message('r3', 'cancelled', { subject: 'Ancien message', prospect_id: detail.id, cancel_reason: 'sequence_limit' }),
     })
-    await userEvent.click(await screen.findByRole('tab', { name: /^R3/ }))
+    await userEvent.click(await screen.findByRole('tab', { name: /^Ancien message/ }))
     expect(await screen.findByRole('textbox', { name: 'Objet' })).toHaveAttribute('readonly')
-    expect(icon(/^Annulé le .*trois e-mails au plus/)).toBeInTheDocument()
+    expect(icon(/^Annulé le .*groupe de messages complet/)).toBeInTheDocument()
     for (const name of ['Rouvrir', 'Valider…', 'Programmer…']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
   })
 
-  it('warns, without blocking, when R1 is scheduled before Contact has left', async () => {
+  it('warns, without blocking, when Relance manuelle is scheduled before Contact has left', async () => {
     const detail = person()
     open(detail, {
       contact: message('contact', 'validated', { prospect_id: detail.id }),
       r1: message('r1', 'validated', { prospect_id: detail.id }),
     })
-    await userEvent.click(await screen.findByRole('tab', { name: /^R1/ }))
+    await userEvent.click(await screen.findByRole('tab', { name: /^Relance manuelle/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Programmer…' }))
-    expect(screen.getByText('Le message Contact est « Validé » : vérifiez que R1 ne partira pas avant lui.')).toBeInTheDocument()
+    expect(screen.getByText('Le message Contact est « Validé » : vérifiez que Relance manuelle ne partira pas avant lui.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Programmer…' })).toBeEnabled()
   })
 
@@ -461,7 +485,7 @@ describe('Contact workbench', () => {
     const detail = person()
     const { api, router } = open(detail)
     await userEvent.type(await screen.findByRole('textbox', { name: 'Objet' }), 'Non perdu')
-    await userEvent.click(tab('R1'))
+    await userEvent.click(tab('Relance manuelle'))
     await waitFor(() => {
       expect(tab('Contact')).toHaveTextContent('Brouillon')
     })
@@ -503,7 +527,7 @@ describe('Contact workbench', () => {
     expect(screen.queryByRole('button', { name: '+1 semaine' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Enregistrer le suivi' })).toBeDisabled()
     await userEvent.selectOptions(state, 'neutral')
-    expect(screen.getByText('La séquence reprend là où elle s’était arrêtée (le niveau est conservé).')).toBeInTheDocument()
+    expect(screen.getByText('Vous pourrez à nouveau préparer des messages.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer le suivi' }))
     await waitFor(() => {
       expect(announced()).toContain('Suivi enregistré.')
@@ -686,11 +710,11 @@ describe('Contact workbench', () => {
       expect(screen.getByRole('button', { name: /^Remis en Validé par une personne après un envoi non confirmé/ })).toBeInTheDocument()
       expect(sent(api.requests, 'POST', `/api/prospects/${detail.id}/messages/contact/release`)).toHaveLength(1)
 
-      await userEvent.click(tab('R1'))
+      await userEvent.click(tab('Relance manuelle'))
       await userEvent.click(await screen.findByRole('button', { name: 'Marquer envoyé…' }))
-      await confirmDialog(/Marquer le message R1 comme envoyé/, 'Marquer envoyé')
+      await confirmDialog(/Marquer le message Relance manuelle comme envoyé/, 'Marquer envoyé')
       await waitFor(() => {
-        expect(tab('R1')).toHaveTextContent('Envoyé')
+        expect(screen.getByRole('tab', { selected: true })).toHaveTextContent('Envoyé')
       })
       expect(
         screen.getByRole('button', { name: 'Envoi confirmé par une personne après vérification dans la boîte Infomaniak.' }),
@@ -827,7 +851,7 @@ describe('Versions, saved mails, the fiche overlay and the default sender', () =
     const fiche = await screen.findByRole('dialog', { name: /Claire Démo/ })
     expect(fiche).toBeInTheDocument()
     // The workbench stays behind it.
-    expect(screen.getByRole('tablist', { name: 'Étapes de la séquence' })).toBeInTheDocument()
+    expect(screen.getByRole('tablist', { name: 'Messages et relances facultatives' })).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: /Claire Démo/ })).not.toBeInTheDocument()

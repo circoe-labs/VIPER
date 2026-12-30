@@ -12,6 +12,7 @@ import {
 } from '../api/agenda'
 import { ApiError } from '../api/client'
 import { referentName, useReferents } from '../api/settings'
+import { useElapsed } from '../lib/useElapsed'
 import { Button, IconButton } from '../ui/Button'
 import { type Point } from '../ui/floating'
 import { AlertIcon, CalendarIcon, ClockIcon, ChevronLeftIcon, ChevronRightIcon, PlusIcon, RefreshIcon } from '../ui/icons'
@@ -32,18 +33,30 @@ import './agenda.css'
 
 function syncMessage(result: SyncResult): string {
   if (result.ok) {
+    if (result.read === 0) {
+      return 'Calendly n’a renvoyé aucun rendez-vous sur les 30 derniers jours et les 180 prochains. Vérifiez le compte et le lien de réservation.'
+    }
     const parts = [
-      `${String(result.created)} nouveau${result.created > 1 ? 'x' : ''}`,
+      `${String(result.read)} rendez-vous lu${result.read === 1 ? '' : 's'} dans Calendly`,
+      `${String(result.created)} importé${result.created > 1 ? 's' : ''}`,
       `${String(result.updated)} mis à jour`,
       `${String(result.cancelled)} annulé${result.cancelled > 1 ? 's' : ''}`,
     ]
-    return `Calendly est à jour : ${parts.join(', ')}.`
+    return `${parts.join(', ')}.`
   }
   switch (result.code) {
     case 'calendly_not_configured':
       return 'Calendly n’est pas encore relié à VIPER.'
     case 'calendly_unauthorized':
-      return 'Calendly a refusé le jeton : vérifiez-le dans Paramètres.'
+      return 'Calendly a refusé l’accès. Vérifiez le jeton et ses droits dans Config AI.'
+    case 'calendly_rate_limited':
+      return 'Calendly limite les requêtes. Réessayez dans quelques minutes.'
+    case 'calendly_invalid_response':
+      return 'La réponse de Calendly est illisible. Réessayez dans quelques minutes.'
+    case 'calendly_worker_inactive':
+      return 'La synchronisation automatique est désactivée. Vous pouvez synchroniser manuellement.'
+    case 'calendly_pending':
+      return 'Première synchronisation automatique en attente.'
     case 'calendly_unreachable':
       return 'Calendly est injoignable pour l’instant. Réessayez dans quelques minutes.'
     default:
@@ -82,8 +95,12 @@ export function AgendaPage() {
   const [moving, setMoving] = useState<Appointment | null>(null)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [syncResult, setSyncResult] = useState<SyncResult | null>(null)
-  const [syncFailed, setSyncFailed] = useState(false)
+  const elapsed = useElapsed(sync.isPending ? sync.submittedAt : null)
+  const last = appointments.data?.last_sync_at
+  // Compare server timestamps with each other, even if the user's clock has drifted.
+  const [lastBeforeSync, setLastBeforeSync] = useState<string | null>()
+  const automatic = sync.isIdle || (last && last !== lastBeforeSync)
+  const syncResult = automatic ? appointments.data?.automatic_sync : sync.data
 
   const byDay = useMemo(() => {
     const grouped = new Map<string, Appointment[]>()
@@ -124,16 +141,6 @@ export function AgendaPage() {
     },
   }
 
-  async function runSync() {
-    setSyncFailed(false)
-    setSyncResult(null)
-    try {
-      setSyncResult(await sync.mutateAsync())
-    } catch {
-      setSyncFailed(true)
-    }
-  }
-
   const soon = [
     { when: 'Demain', items: reminders.data?.tomorrow ?? [] },
     { when: 'Aujourd’hui', items: reminders.data?.today ?? [] },
@@ -146,8 +153,15 @@ export function AgendaPage() {
         description="Les rendez-vous pris, ce qui a été envoyé avant, et leur suivi."
         actions={
           <>
-            <Button icon={RefreshIcon} loading={sync.isPending} onClick={() => void runSync()}>
-              Synchroniser avec Calendly
+            <Button
+              icon={RefreshIcon}
+              loading={sync.isPending}
+              onClick={() => {
+                setLastBeforeSync(last)
+                sync.mutate()
+              }}
+            >
+              {sync.isPending ? `Synchronisation… ${String(elapsed)} s` : 'Synchroniser avec Calendly'}
             </Button>
             <Button
               variant="primary"
@@ -165,14 +179,15 @@ export function AgendaPage() {
 
       <div role="status" className="agenda-sync">
         {syncResult && (
-          <p className={syncResult.ok ? 'agenda-muted' : 'agenda-error'}>
+          <p className={syncResult.ok || syncResult.code === 'calendly_pending' || syncResult.code === 'calendly_not_configured' ? 'agenda-muted' : 'agenda-error'}>
+            {automatic && last && `Synchronisation automatique du ${new Date(last).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })}. `}
             {syncMessage(syncResult)}{' '}
-            {!syncResult.ok && (syncResult.code === 'calendly_not_configured' || syncResult.code === 'calendly_unauthorized') && (
-              <Link to="/config-ai/connections">Ouvrir les connexions</Link>
+            {(syncResult.read === 0 || syncResult.code === 'calendly_not_configured' || syncResult.code === 'calendly_unauthorized') && (
+              <Link to="/config-ai/connections?open=calendly">Ouvrir les connexions</Link>
             )}
           </p>
         )}
-        {syncFailed && <p className="agenda-error">La synchronisation avec Calendly a échoué.</p>}
+        {!automatic && sync.isError && <p className="agenda-error">VIPER n’a pas confirmé la synchronisation avec Calendly. Actualisez l’agenda avant de réessayer.</p>}
       </div>
 
       {soon.length > 0 && (

@@ -156,6 +156,9 @@ def list_companies(
     segments: Sequence[uuid.UUID | str] = (),
     categories: Sequence[uuid.UUID | str] = (),
     departments: Sequence[str] = (),
+    regions: Sequence[str] = (),
+    cities: Sequence[str] = (),
+    postal_codes: Sequence[str] = (),
     services: Sequence[str] = (),
     created_from: date | None = None,
     created_to: date | None = None,
@@ -174,6 +177,9 @@ def list_companies(
         segments=segments,
         categories=categories,
         departments=departments,
+        regions=regions,
+        cities=cities,
+        postal_codes=postal_codes,
         services=services,
     )
     if not include_archived:

@@ -13,7 +13,9 @@
 Refusals: `app.api.errors` (404 `not_found`, 422 `invalid`).
 """
 
+import logging
 import uuid
+from dataclasses import asdict
 from datetime import date, datetime
 from typing import Any
 
@@ -29,7 +31,9 @@ from app.models.enums import AppointmentSource, AppointmentStatus
 from app.services import agenda
 from app.services.agenda import UNSET, AppointmentInput, AppointmentPatch, LastMail
 from app.services.calendly import CalendlyClient, CalendlyError, sync_appointments
+from app.services.calendly_worker import CalendlyWorker
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/agenda", tags=["agenda"])
 
 
@@ -82,10 +86,6 @@ class AppointmentOut(BaseModel):
     last_mail: LastMailOut | None
 
 
-class AppointmentsOut(BaseModel):
-    items: list[AppointmentOut]
-
-
 class RemindersOut(BaseModel):
     today: list[AppointmentOut]
     tomorrow: list[AppointmentOut]
@@ -94,9 +94,16 @@ class RemindersOut(BaseModel):
 class SyncOut(BaseModel):
     ok: bool
     code: str | None = None
+    read: int | None = None
     created: int = 0
     updated: int = 0
     cancelled: int = 0
+
+
+class AppointmentsOut(BaseModel):
+    items: list[AppointmentOut]
+    last_sync_at: datetime | None = None
+    automatic_sync: SyncOut
 
 
 class AppointmentIn(StrictModel):
@@ -172,11 +179,32 @@ def vars_of(mail: LastMail) -> dict[str, Any]:
 
 
 @router.get("/appointments")
-def list_appointments(session: SessionDep, start: date, end: date) -> AppointmentsOut:
+def list_appointments(
+    request: Request, session: SessionDep, settings: SettingsDep, start: date, end: date
+) -> AppointmentsOut:
     with business_errors():
         rows = agenda.list_appointments(session, start, end)
+        worker: CalendlyWorker | None = request.app.state.calendly_worker
+        last_pass = worker.last_pass if worker else None
+        if last_pass:
+            result = last_pass[1]
+            automatic = (
+                SyncOut(ok=False, code=result)
+                if isinstance(result, str)
+                else SyncOut(ok=True, **asdict(result))
+            )
+        elif settings.calendly_api_token is None:
+            automatic = SyncOut(ok=False, code="calendly_not_configured")
+        else:
+            automatic = SyncOut(
+                ok=False, code="calendly_pending" if worker else "calendly_worker_inactive"
+            )
         # The mail recap is shown in the detail, so the grid carries it too (a few rows at most).
-        return AppointmentsOut(items=appointments_out(session, rows, with_mail=True))
+        return AppointmentsOut(
+            items=appointments_out(session, rows, with_mail=True),
+            last_sync_at=last_pass[0] if last_pass else None,
+            automatic_sync=automatic,
+        )
 
 
 @router.post("/appointments", status_code=status.HTTP_201_CREATED)
@@ -238,7 +266,6 @@ def sync(
     try:
         report = sync_appointments(session, client)
     except CalendlyError as error:
+        logger.warning("agenda.sync_failed code=%s", error.code)
         return SyncOut(ok=False, code=error.code)
-    return SyncOut(
-        ok=True, created=report.created, updated=report.updated, cancelled=report.cancelled
-    )
+    return SyncOut(ok=True, **asdict(report))

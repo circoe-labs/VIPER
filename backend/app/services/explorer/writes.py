@@ -25,9 +25,16 @@ from sqlalchemy.orm import Mapper, Session
 
 from app.core.actor import ActorContext
 from app.db.base import Base
-from app.models import ActivityCategory, Company, ContactTracking, Email, Prospect
+from app.models import ActivityCategory, Company, ContactTracking, Email, Establishment, Prospect
 from app.models.enums import ContactabilityStatus, ContactTrackingStatus, VerificationStatus
-from app.services import contact_recipients, contact_tracking, email_identity, prospects
+from app.services import (
+    contact_recipients,
+    contact_tracking,
+    deletion,
+    email_identity,
+    prospect_editor,
+    prospects,
+)
 from app.services.audit_changes import to_json
 from app.services.contact_message_cancellation import cancel_if_ineligible
 from app.services.errors import DomainError
@@ -382,7 +389,20 @@ class _Writer:
             assert isinstance(row, tuple)
             owner, target = row
             getattr(owner, self.link.collection).remove(target)
+        elif isinstance(row, Prospect):
+            prospect_editor.delete_prospect(
+                self.session,
+                self.actor,
+                row.id,
+                prospect_editor.aggregate_version(self.session, row.id),
+            )
         else:
+            if isinstance(row, Company):
+                deletion.check_warehouses(
+                    self.session, [site.id for site in row.establishments], lock=True
+                )
+            elif isinstance(row, Establishment):
+                deletion.check_warehouses(self.session, [row.id], lock=True)
             self.session.delete(row)
 
     def _assign(self, row: object, values: Mapping[str, object]) -> None:
@@ -427,7 +447,19 @@ CONSTRAINT_MESSAGES: Mapping[str, tuple[str | None, str]] = {
     **_taxonomy_messages("commercial_segments"),
     **_taxonomy_messages("activity_categories"),
     "uq_companies_siren": ("siren", "Ce SIREN est déjà utilisé par une autre entreprise."),
+    "uq_companies_represents_organization_id": (
+        "represents_organization_id",
+        "Une autre fiche entreprise représente déjà cette organisation.",
+    ),
     "ck_companies_siren_format": ("siren", "Le SIREN compte exactement 9 chiffres."),
+    "ck_companies_naf_format": (
+        "naf_code",
+        "Saisissez un code NAF au format 52.10B, avec un point et une lettre majuscule.",
+    ),
+    "ck_companies_services_allowed": (
+        "proposed_services",
+        "Choisissez uniquement des services proposés dans la fiche entreprise.",
+    ),
     "ck_companies_display_name_not_blank": ("display_name", "Le nom ne peut pas être vide."),
     "ck_companies_email_domain_format": (
         "email_domain",
@@ -441,6 +473,10 @@ CONSTRAINT_MESSAGES: Mapping[str, tuple[str | None, str]] = {
         "Cette entreprise a déjà un établissement principal.",
     ),
     "ck_prospects_has_name": (None, "Un prospect doit garder au moins un prénom ou un nom."),
+    "uq_prospects_member_user_id": (
+        "member_user_id",
+        "Ce membre de l’organisation est déjà rattaché à une autre fiche prospect.",
+    ),
     "ck_prospects_do_not_contact_consistency": ("contactability_status", DO_NOT_CONTACT_MESSAGE),
     "uq_contact_tracking_prospect_id": ("prospect_id", "Ce prospect a déjà un suivi de contact."),
     "uq_emails_prospect_id_address": ("address", "Ce prospect a déjà cette adresse e-mail."),

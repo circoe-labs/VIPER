@@ -5,8 +5,8 @@ Both endpoints take the same criteria (`q`, `role`, `activity`, `referent`, `tra
 list opened with its segment. Every criterion but `q`, the creation dates and the switches may be
 repeated: any of its values (OR), and the criteria combine with AND. `role`, `referent`,
 `tracking_status`, `cohort`, `commercial_segment` and `activity_category` also accept `none` (no
-value). A row carries the derived Contact progress (cohort, sends, next
-step, « Relance terminée », next due date: sequences rework D1).
+value). Rows include the current manual/confirmed contact status. GET /selection reuses these
+criteria for group mail. POST /schedule rechecks the reviewed recipients before scheduling.
 Segment definitions: `app.services.prospection.segments`, doc/features/prospection-kpis.md.
 """
 
@@ -14,15 +14,16 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Query, Request
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from app.api.dependencies import SessionDep, SettingsDep
+from app.api.dependencies import CurrentActor, SessionDep, SettingsDep
 from app.api.errors import business_errors
-from app.api.query_types import Department, Many, OrNone
+from app.api.query_types import Department, LocationName, Many, OrNone
 from app.api.routes.email_identity import IdentityDoubtOut
 from app.api.routes.send_situation import SendSituationOut
 from app.core.config import Settings
+from app.db.session import unit_of_work
 from app.models.enums import (
     ActivityStatus,
     Civility,
@@ -31,10 +32,12 @@ from app.models.enums import (
     PhoneType,
     VerificationStatus,
 )
-from app.services import email_identity
+from app.services import audit, email_identity, humanizer
+from app.services.contact_dispatch_state import DispatchReason, sending_reason
 from app.services.contact_send_state import send_situations
+from app.services.contact_status import ContactStatus
 from app.services.errors import InvalidFieldError
-from app.services.prospection import dashboard, query
+from app.services.prospection import batch, dashboard, query
 from app.services.prospection.query import ProspectFilters, ProspectSort
 from app.services.prospection.segments import (
     EmailState,
@@ -98,6 +101,7 @@ class ProspectRowOut(BaseModel):
     email_state: EmailState
     primary_phone: str | None
     primary_phone_type: PhoneType | None
+    contact_status: ContactStatus
     tracking_status: ContactTrackingStatus | None
     cohort_code: str | None
     sent_count: int
@@ -139,6 +143,7 @@ def prospect_filters(
     role: Many[uuid.UUID | OrNone] = None,
     activity: Many[ActivityStatus] = None,
     referent: Many[uuid.UUID | OrNone] = None,
+    contact_status: Many[ContactStatus] = None,
     tracking_status: Many[ContactTrackingStatus | OrNone] = None,
     cohort: Many[uuid.UUID | OrNone] = None,
     company: Many[uuid.UUID] = None,
@@ -150,6 +155,10 @@ def prospect_filters(
     commercial_segment: Many[uuid.UUID | OrNone] = None,
     activity_category: Many[uuid.UUID | OrNone] = None,
     department: Many[Department] = None,
+    region: Many[LocationName] = None,
+    city: Many[LocationName] = None,
+    job_title: Many[LocationName] = None,
+    postal_code: Many[LocationName] = None,
     reachable: bool = False,
     include_ignored: bool = False,
     include_archived: bool = False,
@@ -169,6 +178,7 @@ def prospect_filters(
         roles=tuple(role or ()),
         activities=tuple(activity or ()),
         referents=tuple(referent or ()),
+        contact_statuses=tuple(contact_status or ()),
         tracking_statuses=tuple(tracking_status or ()),
         cohorts=tuple(cohort or ()),
         company_ids=tuple(company or ()),
@@ -180,6 +190,10 @@ def prospect_filters(
         commercial_segments=tuple(commercial_segment or ()),
         activity_categories=tuple(activity_category or ()),
         departments=tuple(department or ()),
+        regions=tuple(region or ()),
+        cities=tuple(city or ()),
+        job_titles=tuple(job_title or ()),
+        postal_codes=tuple(postal_code or ()),
         reachable=reachable,
         include_ignored=include_ignored,
         include_archived=include_archived,
@@ -222,6 +236,12 @@ class FilterOptionsOut(BaseModel):
     companies: list[CompanyOptionOut]
     company_departments: list[str]
     warehouse_departments: list[str]
+    regions: list[str]
+    job_titles: list[str]
+    company_cities: list[str]
+    warehouse_cities: list[str]
+    company_postal_codes: list[str]
+    warehouse_postal_codes: list[str]
 
 
 @router.get("/filter-options")
@@ -271,6 +291,79 @@ def prospects(
         for item in result.items
     ]
     return result
+
+
+class SelectionOut(BaseModel):
+    recipients: list[batch.Recipient]
+    sender: str | None
+    booking_url: str | None
+    dispatch_reason: DispatchReason | None
+    humanizer: bool
+
+
+@router.get("/selection")
+def select_recipients(
+    request: Request,
+    session: SessionDep,
+    settings: SettingsDep,
+    filters: Filters,
+    quantity: Annotated[int, Query(ge=1, le=query.LIST_MAX_LIMIT)],
+    segment: Segment = Segment.ALL,
+    review: Annotated[list[Review] | None, Query()] = None,
+    sort: ProspectSort = ProspectSort.NAME,
+) -> SelectionOut:
+    return SelectionOut(
+        recipients=batch.candidates(
+            session,
+            filters,
+            segment_context(settings),
+            quantity=quantity,
+            segment=segment,
+            review=review or (),
+            sort=sort,
+        ),
+        sender=settings.default_outbound_email,
+        booking_url=settings.contact_booking_url,
+        dispatch_reason=sending_reason(request.app.state),
+        humanizer=humanizer.active(settings),
+    )
+
+
+class ScheduleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    drafts: list[batch.Draft] = Field(min_length=1, max_length=query.LIST_MAX_LIMIT)
+    scheduled_at: AwareDatetime
+    confirmed: Literal[True]
+    sender: str = Field(min_length=1, max_length=320)
+
+
+@router.post("/schedule")
+def schedule_selection(
+    request: Request,
+    session: SessionDep,
+    settings: SettingsDep,
+    actor: CurrentActor,
+    body: ScheduleIn,
+) -> dict[str, int]:
+    with business_errors():
+        if humanizer.active(settings):
+            # One bounded external check at a time, outside the write transaction, as in Contact.
+            # The UI reports progress and each committed result separately in this mode.
+            if len(body.drafts) != 1:
+                raise InvalidFieldError(
+                    "drafts", "Contrôle HumanGPT actif. Actualisez la sélection.", "humanizer"
+                )
+            binding = audit.binding(session)
+            session.commit()
+            humanizer.ensure_human_enough(
+                settings, body.drafts[0].body_text, request.app.state.humanizer_transport
+            )
+            with unit_of_work(request.app.state.session_factory) as write:
+                audit.bind(write, actor, binding[1] if binding else None)
+                batch.schedule(write, actor, body.drafts, body.scheduled_at, body.sender)
+        else:
+            batch.schedule(session, actor, body.drafts, body.scheduled_at, body.sender)
+    return {"scheduled": len(body.drafts)}
 
 
 @router.get("/dashboard")

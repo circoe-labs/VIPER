@@ -2,9 +2,9 @@ import type { Block, Lifecycle } from './lifecycle'
 import type { FileStatus } from './fileStatus'
 import { keepPreviousData, type QueryKey, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { apiGet, apiRequest } from './client'
+import { apiGet, apiRequest, SAVE_TIMEOUT_MS } from './client'
 import { historyKeys } from './history'
-import { refreshAfterWrite } from './refresh'
+import { refreshAfterDeletion, refreshAfterWrite } from './refresh'
 
 // Mirrors backend/app/api/routes/companies.py: the lightweight Company editor and its list (Task 07).
 
@@ -61,6 +61,7 @@ export interface Company {
   siren: string | null
   website_url: string | null
   email_domain: string | null
+  naf_code?: string | null
   size_label: string | null
   company_kind: CompanyKind | null
   commercial_segment: TaxonomyRef | null
@@ -87,6 +88,7 @@ export interface CompanyInput {
   siren: string | null
   website_url: string | null
   email_domain: string | null
+  naf_code?: string | null
   size_label: string | null
   company_kind: CompanyKind | null
   commercial_segment_id: string | null
@@ -143,6 +145,9 @@ export interface CompanyListFilters {
   commercial_segment?: readonly string[]
   activity_category?: readonly string[]
   department?: readonly string[]
+  region?: readonly string[]
+  city?: readonly string[]
+  postal_code?: readonly string[]
   services?: readonly string[]
   status?: readonly FileStatus[]
   created_from?: string | null
@@ -239,10 +244,11 @@ export function useCompanyMutations() {
       onSuccess: saved,
     }),
     remove: useMutation({
-      mutationFn: (id: string) => apiRequest<undefined>('DELETE', companyPath(id)),
+      mutationFn: (id: string) => apiRequest<undefined>('DELETE', companyPath(id), { timeoutMs: SAVE_TIMEOUT_MS }),
+      onError: (error) => { console.error('company.delete_failed', error.name) },
       onSuccess: (_, id) => {
         queryClient.removeQueries({ queryKey: companyKeys.detail(id) })
-        void refresh()
+        void refreshAfterDeletion(queryClient)
       },
     }),
   }

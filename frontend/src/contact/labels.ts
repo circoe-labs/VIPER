@@ -11,18 +11,8 @@ import {
   PencilIcon,
 } from '../ui/icons'
 
-export const STEP_LABELS: Record<string, string> = { contact: 'Contact', r1: 'R1', r2: 'R2' }
-
-// « Contact », « R1 », « R2 », « R3 »…: any step code the server may send.
 export function stepLabel(step: MessageStep): string {
-  return STEP_LABELS[step] ?? step.toUpperCase()
-}
-
-// What the next action prepares, shown on the row.
-export const NEXT_STEP_LABELS: Record<string, string> = {
-  contact: 'Premier contact',
-  r1: 'Relance R1',
-  r2: 'Relance R2',
+  return step === 'contact' ? 'Contact' : 'Relance manuelle'
 }
 
 export const MESSAGE_STATUS_LABELS: Record<MessageStatus, string> = {

@@ -407,6 +407,14 @@ def test_a_check_violation_names_the_rule(client: TestClient, company: Company) 
     }
 
 
+def test_invalid_naf_explains_the_expected_format(client: TestClient, company: Company) -> None:
+    error = only_error(save(client, "companies", updates=[update(company, naf_code="52-10b")]))
+
+    assert error["column"] == "naf_code"
+    assert error["code"] == "check_violation"
+    assert "52.10B" in error["message"]
+
+
 def test_a_unique_violation_says_which_rule_in_words(
     client: TestClient, db_session: Session, prospect: Prospect
 ) -> None:

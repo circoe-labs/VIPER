@@ -27,6 +27,7 @@ from app.models import (
     AuditLogEntry,
     ContactMessage,
     ContactTracking,
+    Email,
     Prospect,
     QualityAlert,
 )
@@ -36,6 +37,7 @@ from app.models.enums import (
     QualityAlertSource,
     QualityAlertType,
     SendSource,
+    VerificationStatus,
 )
 from app.services import audit
 from app.services.contact_dispatch import (
@@ -454,6 +456,21 @@ def test_a_rank_beyond_the_maximum_never_leaves(
     report = dispatcher(toolbox_app, Clock(DUE)).run_pass(toolbox_of(toolbox_app))
     assert (report.failed, report.sent) == (1, 0)
     assert row(db_session, message["id"]).last_error_code == "send_rank_beyond_max"
+
+
+def test_invalidated_recipient_never_leaves(
+    connected: TestClient, toolbox_app: FastAPI, fake: FakeToolbox, db_session: Session
+) -> None:
+    prospect = prospect_id(db_session)
+    message = scheduled(connected, prospect)
+    address = db_session.scalar(select(Email).where(Email.prospect_id == prospect))
+    assert address is not None
+    address.verification_status = VerificationStatus.INVALID
+    db_session.flush()
+    report = dispatcher(toolbox_app, Clock(DUE)).run_pass(toolbox_of(toolbox_app))
+    assert (report.failed, report.sent) == (1, 0)
+    assert fake.sent == []
+    assert row(db_session, message["id"]).last_error_code == "send_invalid_recipient"
 
 
 def test_the_allowlist_refuses_other_recipients(

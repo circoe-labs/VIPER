@@ -1,7 +1,7 @@
 // The ONE place where a Home card learns where it leads. HomePage and the cockpit adapter never build a URL.
 //
 // FROZEN query params (Slice 05), each consumed by the destination page and URL-serialised by its criteria module:
-//  - Contact (`contact/criteria.ts`, `contact/commercialModel.ts`): `view=to_contact|follow_ups|overdue|contacted|responses|
+//  - Contact (`contact/criteria.ts`, `contact/commercialModel.ts`): `view=to_contact|contacted|responses|
 //    appointments|mail_errors`, optional `week=YYYY-Www`. NOT `status=` (that is a tracking-state filter of the page).
 //  - Prospection (`prospection/criteria.ts`): `entity=company|warehouse` (prospect is the default and is spelled out only
 //    for readability), `created_from` / `created_to` (prospects and companies only), `review=incomplete|…`,
@@ -14,7 +14,7 @@ export type HomeCardId =
   | 'new_warehouses'
   | 'appointments'
   | 'to_contact'
-  | 'due'
+  | 'contacted'
   | 'incomplete'
   | 'missions_active'
   | 'missions_done'
@@ -36,7 +36,7 @@ export const HOME_DESTINATIONS: Record<HomeCardId, (context: DestinationContext)
   new_warehouses: () => href('/prospection', { entity: 'warehouse' }),
   appointments: () => href('/contact', { view: 'appointments' }),
   to_contact: () => href('/contact', { view: 'to_contact' }),
-  due: () => href('/contact', { view: 'follow_ups' }),
+  contacted: () => href('/contact', { view: 'contacted' }),
   incomplete: () => href('/prospection', { entity: 'prospect', review: 'incomplete' }),
   missions_active: () => '/missions',
   missions_done: () => '/missions',

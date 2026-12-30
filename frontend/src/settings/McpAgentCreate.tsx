@@ -50,8 +50,10 @@ export function CreateAgentDialog({ settings, onClose }: { settings: McpSettings
   const [chosen, setChosen] = useState<string[]>(() => defaultsFor('worker'))
   const [created, setCreated] = useState<McpAgentCreated | null>(null)
 
+  const direct = (name: string) => name === 'records.write' || name === 'records.delete'
   const toggle = (name: string, on: boolean) => {
-    setChosen((current) => (on ? [...current, name] : current.filter((value) => value !== name)))
+    setChosen((current) => (on ? [...current, name] : current.filter((value) =>
+      value !== name && !(name === 'records.read' && direct(value)))))
   }
 
   if (created) {
@@ -146,13 +148,14 @@ export function CreateAgentDialog({ settings, onClose }: { settings: McpSettings
             Vous ne pouvez accorder que ce que votre rôle permet. Un assistant reste en plus limité, à chaque appel, par
             le rôle de la personne pour qui il agit.
           </p>
-          {settings.capabilities.map((capability) => (
+          {settings.capabilities.filter(({ name }) => !direct(name) || mode === 'interactive').map((capability) => (
             <Checkbox
               key={capability.name}
               label={capability.label}
               checked={chosen.includes(capability.name)}
-              disabled={!grantable.has(capability.name)}
-              hint={grantable.has(capability.name) ? undefined : 'Votre rôle ne permet pas de l’accorder.'}
+              disabled={!grantable.has(capability.name) || (direct(capability.name) && !chosen.includes('records.read'))}
+              hint={!grantable.has(capability.name) ? 'Votre rôle ne permet pas de l’accorder.'
+                : direct(capability.name) && !chosen.includes('records.read') ? 'Activez la lecture des fiches.' : undefined}
               onChange={(event) => {
                 toggle(capability.name, event.target.checked)
               }}

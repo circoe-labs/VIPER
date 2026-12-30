@@ -1,8 +1,9 @@
-// What the Prospection list shows lives in the URL (`/prospection?segment=due&q=…&page=2`), so refresh, browser Back
+// What the Prospection list shows lives in the URL (`/prospection?segment=to_contact&q=…&page=2`), so refresh, browser Back
 // and deep links (Home, Task 16) restore it. Parameter names are the API's; defaults are omitted.
 import { FILE_STATUSES, type FileStatus } from '../api/fileStatus'
 import {
   COMPANY_KIND_FILTERS,
+  CONTACT_STATUSES,
   EMAIL_STATES,
   NONE,
   PROSPECT_SORTS,
@@ -68,6 +69,11 @@ export const DEFAULT_VIEW: ProspectionView = {
   commercial_segment: [],
   activity_category: [],
   department: [],
+  region: [],
+  job_title: [],
+  city: [],
+  postal_code: [],
+  contact_status: [],
   segment: 'all',
   review: [],
   q: '',
@@ -112,6 +118,7 @@ const SERVICE_CODES: readonly string[] = SERVICES.map((service) => service.code)
 export function parseView(params: URLSearchParams): ProspectionView {
   const page = Number(params.get('page'))
   const prospect = params.get('prospect')
+  const locations = (key: string) => [...new Set(params.getAll(key).map((value) => value.trim()).filter((value) => value && value.length <= 255))].sort()
   return {
     entity: oneOf<Entity>(ENTITIES, params.get('entity')) ?? 'prospect',
     warehouse_category: several<WarehouseCategory>(WAREHOUSE_CATEGORIES, params, 'warehouse_category'),
@@ -131,7 +138,13 @@ export function parseView(params: URLSearchParams): ProspectionView {
     commercial_segment: severalIds(params, 'commercial_segment', { allowNone: true }),
     activity_category: severalIds(params, 'activity_category', { allowNone: true }),
     department: [...new Set(params.getAll('department').filter((code) => DEPARTMENT.test(code)))].sort(),
-    segment: oneOf<Segment>(SEGMENTS, params.get('segment')) ?? 'all',
+    region: locations('region'),
+    job_title: locations('job_title'),
+    city: locations('city'),
+    postal_code: locations('postal_code'),
+    contact_status: several(CONTACT_STATUSES, params, 'contact_status'),
+    // Retired deadline links open the current pool, never an overdue alert.
+    segment: params.get('segment') === 'due' ? 'to_contact' : oneOf<Segment>(SEGMENTS, params.get('segment')) ?? 'all',
     review: REVIEWS.filter((status) => params.getAll('review').includes(status)),
     q: params.get('q') ?? '',
     role: severalIds(params, 'role', { allowNone: true }),
@@ -192,9 +205,9 @@ export function sortFor(view: Pick<ProspectionView, 'entity' | 'sort'>): ViewSor
 // What a filter means is per entity: validated_only has no sense on Entreprises, the warehouse category none on
 // Prospects. `ENTITY_FILTER_KEYS` is the single list; q and sort are shared (sort only when the entity knows it).
 export const ENTITY_FILTER_KEYS: Record<Entity, readonly (keyof ProspectionView)[]> = {
-  prospect: ['include_ignored', 'include_archived', 'identity_doubt', 'validated_only', 'verification_box', 'review', 'segment', 'created_from', 'created_to', 'company_kind', 'role', 'activity', 'referent', 'tracking_status', 'cohort', 'company', 'import_batch', 'services', 'send_stage', 'email_state', 'commercial_segment', 'activity_category', 'department'],
-  company: ['include_archived', 'company_kind', 'created_from', 'created_to', 'file_status', 'services', 'commercial_segment', 'activity_category', 'department'],
-  warehouse: ['warehouse_category', 'warehouse_to_contact', 'file_status', 'department', 'created_from', 'created_to'],
+  prospect: ['include_ignored', 'include_archived', 'identity_doubt', 'validated_only', 'verification_box', 'review', 'segment', 'created_from', 'created_to', 'company_kind', 'role', 'job_title', 'activity', 'referent', 'contact_status', 'tracking_status', 'cohort', 'company', 'import_batch', 'services', 'send_stage', 'email_state', 'commercial_segment', 'activity_category', 'region', 'city', 'postal_code', 'department'],
+  company: ['include_archived', 'company_kind', 'created_from', 'created_to', 'file_status', 'services', 'commercial_segment', 'activity_category', 'region', 'city', 'postal_code', 'department'],
+  warehouse: ['warehouse_category', 'warehouse_to_contact', 'file_status', 'region', 'city', 'postal_code', 'department', 'created_from', 'created_to'],
 }
 
 // The view after switching entity: the new entity starts from scratch except what both entities share (q, a known

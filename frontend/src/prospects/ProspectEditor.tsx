@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { useCompany } from '../api/companies'
 import { type Prospect, type ProspectSaved, useProspect, useProspectMutations } from '../api/prospects'
 import { businessToday } from '../lib/isoWeek'
+import { RequestTimeoutError } from '../api/client'
 import { useElapsed } from '../lib/useElapsed'
 import { LifecycleDialog } from '../lifecycle/LifecycleDialog'
 import { LifecycleSummary } from '../lifecycle/LifecycleSummary'
@@ -794,8 +795,10 @@ export function ProspectEditor({ target, queue, onNavigate }: ProspectEditorProp
       {deleting && prospect && (
         <DeleteProspectDialog
           prospect={prospect}
-          busy={mutations.remove.isPending}
-          error={mutations.remove.isError ? prospectRefusal(mutations.remove.error).message : null}
+          startedAt={mutations.remove.isPending ? mutations.remove.submittedAt : null}
+          error={mutations.remove.error instanceof RequestTimeoutError
+            ? 'Après 30 s, la suppression reste incertaine. Actualisez la liste.'
+            : mutations.remove.isError ? prospectRefusal(mutations.remove.error).message : null}
           onClose={() => {
             setDeleting(false)
             mutations.remove.reset()

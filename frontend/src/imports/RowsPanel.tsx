@@ -19,11 +19,8 @@ const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
   { value: 'valid', label: CATEGORY_LABELS.valid },
   { value: 'appointment', label: CATEGORY_LABELS.appointment },
   { value: 'ignored', label: CATEGORY_LABELS.ignored },
-  { value: 'r1', label: 'R1' },
-  { value: 'r2', label: 'R2' },
-  { value: 'sent', label: 'Envoyé' },
+  { value: 'sent', label: 'Déjà contacté' },
 ]
-const MARK_FILTERS: Partial<Record<StatusFilter, string>> = { r1: 'R1', r2: 'R2', sent: 'Envoyé' }
 const CATEGORY_TONES: Record<RowCategory, StatusTone> = { valid: 'success', appointment: 'info', ignored: 'neutral' }
 
 interface RowsPanelProps {
@@ -64,8 +61,7 @@ export function RowsPanel(props: RowsPanelProps) {
     if (['valid', 'appointment', 'ignored'].includes(filters.status) && rowCategory(review, decisions, row) !== filters.status) {
       return false
     }
-    const mark = MARK_FILTERS[filters.status]
-    if (mark !== undefined && sendMark(row)?.label !== mark) return false
+    if (filters.status === 'sent' && sendMark(row)?.tone !== 'sent') return false
     if (filters.code && !row.diagnostics.some((item) => item.code === filters.code)) return false
     return !query || query.split(' ').every((word) => searchable(row).includes(word))
   })

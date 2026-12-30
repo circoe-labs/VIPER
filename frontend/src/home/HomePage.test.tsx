@@ -10,7 +10,7 @@ import { renderApp, stubApi } from '../test/render'
 const METRICS = weeklyMetrics({
   week_start: '2026-10-26',
   additions: { prospects: 28, companies: 12, warehouses: 145 },
-  contact_stock: { ...weeklyMetrics().contact_stock, appointments: 6, first_contact_to_send: 41, follow_up_to_send: 9, follow_up_overdue: 3 },
+  contact_stock: { ...weeklyMetrics().contact_stock, appointments: 6, to_contact: 41, contacted: 9 },
 })
 const mission = (status: MissionCard['status'], results_pending: number) => ({ status, results_pending }) as MissionCard
 const MISSIONS = { items: [mission('active', 2), mission('active', 0), mission('done', 5)], total: 3 }
@@ -71,9 +71,9 @@ describe('Home cockpit', () => {
     // The removed counters are charts now: no card, same figures in the « À traiter » bars.
     for (const gone of [/^À contacter/, /^Relances dues/, /^Incomplets/, /^Missions terminées/, /Reviews en attente/]) expect(list.queryByRole('link', { name: gone })).toBeNull()
     expect(list.getAllByRole('listitem')).toHaveLength(6)
-    const pipeline = within(main.getByRole('region', { name: 'À traiter' }))
+    const pipeline = within(main.getByRole('region', { name: 'Prospects' }))
     expect(pipeline.getByRole('link', { name: /À contacter : 41/ })).toBeInTheDocument()
-    expect(pipeline.getByRole('link', { name: /Relances dues : 9 \(Dans les temps : 6, En retard : 3\)/ })).toBeInTheDocument()
+    expect(pipeline.getByRole('link', { name: /Déjà contacté : 9/ })).toBeInTheDocument()
     expect(pipeline.getByRole('link', { name: /Fiches incomplètes : 17/ })).toBeInTheDocument()
     const missions = within(main.getByRole('region', { name: 'Missions par statut' }))
     expect(missions.getByRole('img', { name: /Active : 2, Inactive : 0, Terminée : 1, Annulée : 0/ })).toBeInTheDocument()
@@ -95,7 +95,7 @@ describe('Home cockpit', () => {
     expect(href(/Missions en cours/)).toBe('/missions')
     // The charts lead where the removed cards led.
     expect(href(/À contacter : 41/)).toBe('/contact?view=to_contact')
-    expect(href(/Relances dues : 9/)).toBe('/contact?view=follow_ups')
+    expect(href(/Déjà contacté : 9/)).toBe('/contact?view=contacted')
     expect(href(/Fiches incomplètes : 17/)).toBe('/prospection?entity=prospect&review=incomplete')
     expect(href(/Terminée : 1/)).toBe('/missions')
     expect(screen.getByRole('link', { name: 'Importer Excel' })).toHaveAttribute('href', '/prospection/import')

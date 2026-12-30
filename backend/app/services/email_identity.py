@@ -32,10 +32,11 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
-from sqlalchemy import ColumnElement, delete, select, text
+from sqlalchemy import ColumnElement, delete, select, text, true
 from sqlalchemy.orm import Session
 
 from app.core.actor import ActorContext, ActorType
+from app.db.session import whole_base_plan
 from app.models import Company, Email, EmailIdentityConfirmation, Prospect, WarehouseDraft
 from app.services import audit
 from app.services.errors import ActorNotAllowedError, InvalidFieldError, NotFoundError
@@ -84,12 +85,17 @@ LIGATURES = str.maketrans({"œ": "oe", "æ": "ae", "ß": "ss", "ø": "o", "đ": 
 
 def fold(text: str) -> str:
     """Lowercase, without accents."""
+    if text.isascii():
+        return text.lower()
     decomposed = unicodedata.normalize("NFKD", text.lower().translate(LIGATURES))
     return "".join(c for c in decomposed if not unicodedata.combining(c))
 
 
+_WORDS = re.compile(r"[a-z]+")
+
+
 def words(text: str | None) -> tuple[str, ...]:
-    return tuple(re.findall(r"[a-z]+", fold(text or "")))
+    return tuple(_WORDS.findall(fold(text or "")))
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,9 +119,12 @@ def local_words(address: str) -> tuple[str, ...]:
     return words(address.partition("@")[0].partition("+")[0])
 
 
+def _generic(local: tuple[str, ...]) -> bool:
+    return not local or any(word in GENERIC for word in local)
+
+
 def is_generic(address: str) -> bool:
-    found = local_words(address)
-    return not found or any(word in GENERIC for word in found)
+    return _generic(local_words(address))
 
 
 def _has_family_name(local: tuple[str, ...], name: Name) -> bool:
@@ -152,17 +161,17 @@ def _resembles(local: tuple[str, ...], name: Name) -> bool:
     return bool(initials) and len(local) > 1 and len(local[0]) == 1 and local[0] == initials[0]
 
 
-def _spells(local: tuple[str, ...], name: Name) -> bool:
+def _spellings(name: Name) -> set[str]:
     """The local part is exactly this name: `last`, `first.last`, `f.last`, in either order."""
     first, last = "".join(name.first), "".join(name.last)
     if not first or len(last) < 3:
-        return False
+        return set()
     forms = {first + last, last + first}
     for initial in (first[0], "".join(word[0] for word in name.first)):
         forms |= {initial + last, last + initial}
     if len(last) >= 4:
         forms.add(last)
-    return "".join(local) in forms
+    return forms
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,13 +200,23 @@ def assess(
 ) -> Doubt | None:
     """The pure rule. `colleagues`: the other prospects of the company; `holders`: the other
     prospects holding the same address."""
-    if is_generic(address):
+    return _assess(address, local_words(address), name, colleagues, holders, company_words)
+
+
+def _assess(
+    address: str,
+    local: tuple[str, ...],
+    name: Name,
+    colleagues: Iterable[Person],
+    holders: Iterable[Person],
+    company_words: Collection[str],
+) -> Doubt | None:
+    if _generic(local):
         return None
-    local = local_words(address)
     mine = _has_family_name(local, name)
     if not mine:
         for other in colleagues:
-            if _spells(local, other.name):
+            if "".join(local) in _spellings(other.name):
                 return Doubt(address, Reason.COLLEAGUE, other.display, other.prospect_id)
     others = list(holders)
     if others and (not mine or any(_has_family_name(local, o.name) for o in others)):
@@ -247,14 +266,19 @@ def _known(session: Session, condition: ColumnElement[bool]) -> list[_Known]:
         .where(Prospect.member_user_id.is_(None), condition)
         .order_by(Prospect.last_name, Prospect.first_name, Prospect.id)
     ).tuples()
-    return [
-        _Known(
-            Person(pid, Name.of(first, last), " ".join(p for p in (first, last) if p)),
-            company_id,
-            frozenset((*words(display), *words(legal))),
+    by_company: dict[uuid.UUID | None, frozenset[str]] = {}
+    result: list[_Known] = []
+    for pid, first, last, company_id, display, legal in rows:
+        if company_id not in by_company:
+            by_company[company_id] = frozenset((*words(display), *words(legal)))
+        result.append(
+            _Known(
+                Person(pid, Name.of(first, last), " ".join(p for p in (first, last) if p)),
+                company_id,
+                by_company[company_id],
+            )
         )
-        for pid, first, last, company_id, display, legal in rows
-    ]
+    return result
 
 
 def confirmations(
@@ -287,11 +311,7 @@ def pair_doubts(session: Session, pairs: Collection[Pair]) -> dict[Pair, Doubt]:
     ids = {prospect_id for prospect_id, _ in pairs}
     targets = {k.person.prospect_id: k for k in _known(session, Prospect.id.in_(ids))}
     companies = {t.company_id for t in targets.values() if t.company_id is not None}
-    colleagues: dict[uuid.UUID, list[Person]] = defaultdict(list)
-    if companies:
-        for found in _known(session, Prospect.company_id.in_(companies)):
-            assert found.company_id is not None
-            colleagues[found.company_id].append(found.person)
+    colleagues = _known(session, Prospect.company_id.in_(companies)) if companies else []
     held = session.execute(
         select(Email.address, Email.prospect_id).where(
             Email.address.in_({address for _, address in pairs}), Email.is_active
@@ -305,26 +325,43 @@ def pair_doubts(session: Session, pairs: Collection[Pair]) -> dict[Pair, Doubt]:
     if others:
         people.update({k.person.prospect_id: k for k in _known(session, Prospect.id.in_(others))})
     confirmed = confirmations(session, [_key(i) for i in ids])
+    return _assess_pairs(pairs, people, colleagues, holder_ids, confirmed.keys())
+
+
+def _assess_pairs(
+    pairs: Collection[Pair],
+    people: Mapping[uuid.UUID | None, _Known],
+    colleagues: Iterable[_Known],
+    holder_ids: Mapping[str, set[uuid.UUID]],
+    confirmed: Collection[tuple[str, str]],
+) -> dict[Pair, Doubt]:
+    # Only an exact spelling can be a colleague match. Keep the database order within
+    # each spelling so homonyms still yield the same first matching colleague.
+    by_spelling: dict[tuple[uuid.UUID, str], list[Person]] = defaultdict(list)
+    for found in colleagues:
+        if found.company_id is not None:
+            for form in _spellings(found.person.name):
+                by_spelling[found.company_id, form].append(found.person)
     out: dict[Pair, Doubt] = {}
     for prospect_id, address in pairs:
-        target = targets.get(prospect_id)
-        if target is None or (_key(prospect_id), address) in confirmed:
+        target = people.get(prospect_id)
+        if target is None or (confirmed and (_key(prospect_id), address) in confirmed):
             continue
         company = target.company_id
-        doubt = assess(
+        local = local_words(address)
+        matches = by_spelling.get((company, "".join(local)), ()) if company else ()
+        ids = holder_ids.get(address, ())
+        # Without another holder or an exact spelling match, only a multi-word
+        # address can raise a named_other doubt. A typed address may have no holder.
+        if not matches and (not ids or (len(ids) == 1 and prospect_id in ids)) and len(local) < 2:
+            continue
+        doubt = _assess(
             address,
+            local,
             target.person.name,
-            colleagues=[
-                c
-                for c in (colleagues.get(company, []) if company else [])
-                if c.prospect_id != prospect_id
-            ],
+            colleagues=(c for c in matches if c.prospect_id != prospect_id),
             holders=sorted(
-                (
-                    people[i].person
-                    for i in holder_ids.get(address, ())
-                    if i != prospect_id and i in people
-                ),
+                (people[i].person for i in ids if i != prospect_id and i in people),
                 key=lambda p: (p.display, str(p.prospect_id)),
             ),
             company_words=target.company_words,
@@ -344,7 +381,26 @@ def base_doubts(
     statement = select(Email.prospect_id, Email.address).where(Email.is_active)
     if prospect_ids is not None:
         statement = statement.where(Email.prospect_id.in_(prospect_ids))
-    return pair_doubts(session, set(session.execute(statement).tuples()))
+        return pair_doubts(session, set(session.execute(statement).tuples()))
+
+    # All active addresses and their holders are already in this read. Avoid round trips
+    # with a parameter per person/address, and read names only once including colleagues
+    # without any address. The same rules still apply to targeted and whole-base reads.
+    pairs = set(session.execute(statement).tuples())
+    if not pairs:
+        return {}
+    with whole_base_plan(session):
+        known = _known(session, true())
+    people = {k.person.prospect_id: k for k in known}
+    holder_ids: dict[str, set[uuid.UUID]] = defaultdict(set)
+    for prospect_id, address in pairs:
+        holder_ids[address].add(prospect_id)
+    confirmed = set(
+        session.execute(
+            select(EmailIdentityConfirmation.person_key, EmailIdentityConfirmation.address)
+        ).tuples()
+    )
+    return _assess_pairs(pairs, people, known, holder_ids, confirmed)
 
 
 # What the whole-base doubts are computed from. `ctid` and `xmin` change with every row written

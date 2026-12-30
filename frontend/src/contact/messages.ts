@@ -108,7 +108,7 @@ export function messageRefusal(error: unknown): MessageRefusal {
         true,
       )
     case 'rank_beyond_max':
-      return plain('La séquence s’arrête avant cette étape (trois e-mails au plus : Contact, R1, R2) : aucun message au-delà.', true)
+      return plain('Ce groupe de messages est complet. Préparez un nouveau message sur la fiche.', true)
     case 'sent_check_required':
       return plain(
         'Un envoi précédent a peut-être abouti : vérifiez les éléments envoyés d’Infomaniak, puis confirmez-le en reprogrammant.',

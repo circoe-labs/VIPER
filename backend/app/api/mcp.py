@@ -6,9 +6,9 @@ Streamable HTTP, JSON-RPC 2.0, one `POST /mcp` (`initialize` → `notifications/
 CSRF header do not apply to a machine, so the route carries its own `Authorization: Bearer` check
 (`app.services.mcp_tokens`) and its own actor (`ActorType.AGENT`).
 
-No tool writes a record directly. `viper_submit_task_result` stores a proposal; a person accepts
-it in the interface. The conversational reads (search, dashboard, missions, reviews, contact) live
-in `app.api.mcp_conversational`; the mission actions (create, modify, launch, pause, cancel,
+Only the opt-in record tools write directly. A person reviews the proposal of
+`viper_submit_task_result`. Conversational reads live in `app.api.mcp_conversational`;
+the mission actions (create, modify, launch, pause, cancel,
 delete) in `app.api.mcp_missions`; the contact draft tools (a step's mail, always a draft) in
 `app.api.mcp_contact`. Contract: `doc/architecture/mcp-server.md` §3.7, §3.9 to §3.11 and
 `doc/architecture/agent-missions.md`.
@@ -37,8 +37,10 @@ from sqlalchemy.orm import Session
 from app.api import (
     mcp_contact,
     mcp_conversational,
+    mcp_deletion,
     mcp_missions,
     mcp_queries,
+    mcp_records,
     mcp_telemetry,
     mcp_ui,
 )
@@ -70,6 +72,8 @@ from app.services.errors import (
     ConflictError,
     ContactMessageError,
     DomainError,
+    DoNotContactError,
+    InUseError,
     InvalidFieldError,
     MailGenerationError,
     NotFoundError,
@@ -442,6 +446,8 @@ TOOLS.extend(tool.definition() for tool in mcp_queries.TOOLS)
 TOOLS.extend(tool.definition() for tool in mcp_missions.TOOLS)
 TOOLS.extend(tool.definition() for tool in mcp_contact.TOOLS)
 TOOLS.extend(mcp_telemetry.TOOLS)
+TOOLS.append(mcp_records.TOOL)
+TOOLS.extend(mcp_deletion.TOOLS)
 # The card the host renders with a tool's result, and the tools that card calls (`mcp_ui`).
 for _tool in TOOLS:
     _meta = mcp_ui.tool_meta(_tool["name"])
@@ -486,6 +492,10 @@ def _refusal(error: DomainError) -> dict[str, Any]:
             error.details if isinstance(error, (ContactMessageError, BusinessRuleError)) else {}
         )
         body = {"code": error.code, "message": str(error), **details}
+    elif isinstance(error, InUseError):
+        body = {"code": "in_use", "message": str(error), "usage": error.usage}
+    elif isinstance(error, DoNotContactError):
+        body = {"code": "do_not_contact", "message": str(error)}
     elif isinstance(error, ConflictError):
         body = {"code": "conflict", "message": str(error)}
     elif isinstance(error, NotFoundError):
@@ -752,6 +762,12 @@ def _call_tool(
         draft_context = mcp_contact.DraftContext(session=session, actor=actor, state=state)
         return _payload(draft_tool.handler(draft_context, args))
     match name:
+        case "viper_write_records":
+            require(record, agent_capabilities.RECORDS_WRITE)
+            return _payload(mcp_records.write(session, actor, args, state.settings))
+        case mcp_deletion.PREVIEW | mcp_deletion.DELETE:
+            require(record, agent_capabilities.RECORDS_DELETE)
+            return _payload(mcp_deletion.handle(name, session, actor, record, args))
         case "viper_whoami":
             # No capability: an agent must always be able to learn what it may do.
             return _payload(_whoami())
@@ -997,6 +1013,18 @@ def _log_call(
         message = str(body.get("message") or "") if isinstance(body, dict) else None
     else:
         outcome = "ok"
+    if tool in {"viper_write_records", mcp_deletion.PREVIEW, mcp_deletion.DELETE}:
+        # Record identifiers and operations, never the confirmation secret or the contact details.
+        items = args.get("items")
+        args = {
+            "items": [
+                {key: item[key] for key in ("kind", "id", "action") if key in item}
+                for item in items
+                if isinstance(item, dict)
+            ]
+            if isinstance(items, list)
+            else []
+        }
     mcp_calls.record(
         session,
         record,

@@ -28,7 +28,7 @@ export function TrackingTab({ draft, errors, fieldId, onChange, prospect, dirty,
     <div className="tracking-tab">
       {prospect && <TrackingOverview prospect={prospect} tracking={draft.tracking} />}
       <div className="tracking-tab__grid">
-        <TrackingSection draft={draft} errors={errors} fieldId={fieldId} onChange={onChange} prospect={prospect} />
+        <TrackingSection onChanged={onChanged} draft={draft} errors={errors} fieldId={fieldId} onChange={onChange} prospect={prospect} />
         {prospect && <SequenceSection prospect={prospect} pendingChanges={dirty} onChanged={onChanged} />}
         {/* Notes are saved by their own API, outside this form (never dirty, never part of the version). */}
         <ProspectNotes prospectId={prospect?.id ?? null} today={today} showNoteId={noteToShow} onNoteShown={onNoteShown} />

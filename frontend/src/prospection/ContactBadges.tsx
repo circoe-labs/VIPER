@@ -1,21 +1,25 @@
-import type { TrackingStatus } from '../api/prospection'
+import type { ContactStatus, TrackingStatus } from '../api/prospection'
 import { Badge, StatusBadge, type StatusTone } from '../ui/Badge'
 import {
   BanIcon,
   CalendarIcon,
   CheckCircleIcon,
-  CheckIcon,
-  ClockIcon,
   type IconComponent,
   MailIcon,
   MinusCircleIcon,
 } from '../ui/icons'
-import { formatDay, levelLabel, TRACKING_LABELS } from './labels'
+import { formatDay, TRACKING_LABELS } from './labels'
 
 // The Contact indicators of a person (sequences rework D5-D9), display only — no rule is decided here: the cohort
 // (« validation métier »), the level reached by the real sends, the commercial state, and the flags that take a person
 // out of the automatic actions. Tone mapping: doc/design/design-system.md (Contact badges). Every badge is glyph + text,
 // with a hidden prefix naming what it is for screen readers.
+
+export function ContactStatusBadge({ status }: { status: ContactStatus }) {
+  return status === 'contacted'
+    ? <StatusBadge tone="info" icon={CheckCircleIcon}>Déjà contacté</StatusBadge>
+    : <StatusBadge tone="success" icon={MailIcon}>À contacter</StatusBadge>
+}
 
 type ShownState = Exclude<TrackingStatus, 'neutral'>
 
@@ -77,41 +81,12 @@ export function CohortBadge({ code, startsOn = null }: CohortBadgeProps) {
   )
 }
 
-// The level reached by the real sends (`contact_pending`, `r2_sent`, `finished`…). « Relance terminée » is out of the
-// automatic actions but still contactable: a neutral status, not a failure.
-export function LevelBadge({ level }: { level: string | null }) {
-  if (level === null) return null
-  if (level === 'finished') {
-    return (
-      <StatusBadge tone="neutral" icon={CheckIcon}>
-        <span className="visually-hidden">Niveau : </span>
-        {levelLabel(level)}
-      </StatusBadge>
-    )
-  }
-  return (
-    <Badge icon={MailIcon}>
-      <span className="visually-hidden">Niveau : </span>
-      {levelLabel(level)}
-    </Badge>
-  )
-}
-
 // An open « Erreur sur le mail » (a person's or an import's): out of the automatic actions until a new address and a
 // new cohort.
 export function EmailErrorBadge() {
   return (
     <StatusBadge tone="danger" icon={MailIcon}>
       Mail invalide
-    </StatusBadge>
-  )
-}
-
-// The next step's due date has come (the `due` segment, « Échus »).
-export function DueBadge() {
-  return (
-    <StatusBadge tone="warning" icon={ClockIcon}>
-      Échu
     </StatusBadge>
   )
 }

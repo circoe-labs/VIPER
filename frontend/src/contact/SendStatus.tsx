@@ -1,7 +1,7 @@
 import type { SendSituation } from '../api/unsent'
 import { StatusBadge, type StatusTone } from '../ui/Badge'
 import { AlertIcon, ClockIcon, type IconComponent, MinusCircleIcon } from '../ui/icons'
-import { formatShortDateTime } from './labels'
+import { formatShortDateTime, stepLabel } from './labels'
 import { sendReason } from './sendReason'
 import './send-status.css'
 
@@ -52,7 +52,7 @@ export function SendLines({ send }: { send: SendSituation }) {
   return (
     <span className={`send-lines send-lines--${send.state}`}>
       <span>
-        {send.step_label} {copy.dated}{' '}
+        {stepLabel(send.step)} {copy.dated}{' '}
         {send.scheduled_at ? <time dateTime={send.scheduled_at}>{formatShortDateTime(send.scheduled_at)}</time> : '—'}
       </span>
       {explained && send.reason && (

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.actor import ActorType
+from app.core.identifiers import luhn_valid, siret_key_valid
 from app.models import ActivityCategory, CommercialSegment, Company, Establishment
 from app.services import companies
 from app.services.companies import CompanyInput, EstablishmentInput
@@ -81,12 +82,12 @@ def as_input(detail: companies.CompanyDetail, **changes: object) -> CompanyInput
 
 def test_luhn_and_the_la_poste_siret_rule() -> None:
     assert SIREN == "123456782"
-    assert companies.luhn_valid(SIREN)
-    assert not companies.luhn_valid("123456789")
+    assert luhn_valid(SIREN)
+    assert not luhn_valid("123456789")
     # La Poste's establishments: digit sum multiple of 5, whatever the Luhn key says.
-    assert companies.siret_key_valid("35600000000010")
-    assert not companies.luhn_valid("35600000000010")
-    assert not companies.siret_key_valid("35600000000011")
+    assert siret_key_valid("35600000000010")
+    assert not luhn_valid("35600000000010")
+    assert not siret_key_valid("35600000000011")
 
 
 @pytest.mark.parametrize(

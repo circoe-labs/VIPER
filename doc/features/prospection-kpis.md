@@ -35,9 +35,8 @@ and its primary e-mail (at most one, always active). Terms used below:
 - **actionable** — since migration 0063 the one rule of [`prospecting-lifecycle.md`](prospecting-lifecycle.md) (also neither archived nor temporarily excluded, person or company); formerly: `contactability_status = contactable` **and** `activity_status ≠ inactive`: someone to contact or
   follow up now. A do-not-contact prospect is never actionable (durable opposition), nor someone known to have left
   the role (still visible under *Inactifs*);
-- **contacted** — a message of the prospect was **really sent** (any sequence, `contact_messages.status = sent`), or
-  its state is `response_received`/`appointment_obtained`, or it has a response or an appointment date (sequences
-  rework, decision log R-08: `neutral` proves nothing; `ignored` and `disqualified` may be chosen without any contact);
+- **contacted** uses the manual decision or a recorded send since that decision. An appointment or
+  reply by itself does not record an outgoing mail. See [Suivi](contact.md#suivi-and-contact-status).
 - **cohort, sends, next due date** — the current sequence's cohort, its real sends and the derived next due date
   (`contact_sequences.next_due_at_sql`, [`contact.md`](contact.md#cohorts-sequences-and-alerts-sequences-rework));
 - **reset channel** — an **active** e-mail or phone whose status is `unverified` while it keeps a `last_verified_at`:
@@ -53,10 +52,10 @@ and its primary e-mail (at most one, always active). Terms used below:
 | `email_missing` | E-mail manquant | No primary e-mail (a person with only non-primary or former addresses counts as missing). |
 | `email_invalid` | E-mail invalide | Primary e-mail `verification_status = invalid`. |
 | `email_unverified` | E-mail non vérifié | Primary e-mail `unverified` **or** `unknown` (not known to be deliverable). |
-| `to_contact` | À contacter | A **planned first contact**: actionable, in a campaign cohort (not S0) with an open sequence where **nothing was sent yet**, and nothing pausing it (state `neutral`, no open « Erreur sur le mail »). A prospect without cohort is not validated, hence not planned. The segment key stays `to_contact` (URL/API). |
-| `due` | Échus | **Something to send** — the Contact or a follow-up Rn — whose derived next due date is before the start of tomorrow (business day), for an actionable prospect: `segments.to_send_before`, the very predicate of the Contact planning's « à envoyer » ([`contact.md`](contact.md#weekly-planning--get-apicontactdashboard), [R-24](../product/decision-log.md#sequences-rework-decisions-import-excel-and-contact-sequences-2026-10-01)). Never without a cohort, in S0, in a state other than `neutral`, after « Relance terminée », under the opposition or with an open « Erreur sur le mail ». |
-| `contacted` | Contactés | Contacted (see above), do-not-contact included — a historical fact. |
-| `no_response` | Sans réponse | Actionable, at least one real send in the current sequence, state `neutral`, the sequence not finished (« Relance terminée » waits for nothing more), and neither a response nor an appointment date: the follow-up queue. |
+| `to_contact` | À contacter | Eligible neutral prospect without a recorded contact or open mail error. No campaign or date is required. |
+| `due` | Legacy API | The schedule calculation remains available to legacy clients. Browser bookmarks resolve to `to_contact`. |
+| `contacted` | Déjà contacté | The shared contact predicate applies across cohorts and after manual resets. |
+| `no_response` | Sans réponse | Eligible neutral contact with no recorded response or appointment, regardless of follow-up count. |
 | `responses` | Réponses | A response date, an appointment date, or state `response_received` or `appointment_obtained`. A finished sequence is not an answer. |
 | `appointments` | Rendez-vous | An appointment date, or state `appointment_obtained` (« RDV pris »). |
 
@@ -140,7 +139,7 @@ The `q` search keeps its `label_key`/`strpos` semantics; the trigram indexes of 
   as the normalized workbook, `GET /api/exports/workbook` — not filtered by the page's criteria) and *+ Ajouter un prospect* (see the editor contract).
 - **Counters** — three labelled groups of toggle cards: *Base* (Tous, Actifs, Inconnus, Inactifs, Opposition),
   *Vérification* (Jamais vérifiés, À revérifier, E-mail manquant / invalide / non vérifié, plus the stale-threshold
-  note), *Suivi de contact* (À contacter, Échus, Contactés, Sans réponse, Réponses, Rendez-vous). A click shows that
+  note), *Suivi de contact* (À contacter, Déjà contacté, Sans réponse, Réponses, Rendez-vous). A click shows that
   segment at once; the active card has `aria-pressed="true"`, a check mark and a stronger outline (never colour alone).
   Counts follow the search and filters. Each card's tooltip is its definition in one sentence, repeated under the list
   title.
@@ -153,18 +152,9 @@ The `q` search keeps its `label_key`/`strpos` semantics; the trigram indexes of 
   activity and employment-verification badges (*Emploi jamais vérifié*, *Coordonnées à revérifier*, *Vérifié le … ·
   ancien* in warning style with an icon; *Vérifié le …* in success style); company, primary e-mail with its state
   (*Invalide*, *Non vérifié*, *Vérifié*, or *Pas d'e-mail principal*) and primary phone; the contact follow-up as two
-  independent indicators (Contact decisions 4-5, `frontend/src/prospection/TrackingBadges.tsx`): the **state badge**
-  (none while `neutral`; tones in the design system) and the **week badge** *S41* (calendar glyph, accent tag; the year
-  is written when it is not the current one, *S02 · 2027*, and always in the tooltip and for screen readers), the
-  *Échu* warning badge when due — the `due` segment (a Contact or follow-up to send, since S3 of the sequences rework), or, display only and computed in the
-  browser, a state with a next action (`neutral`, *Contacté*, *R1*, *R2*) whose week is before the current ISO week;
-  the `due` segment itself is unchanged — and *Aucun état · aucune semaine* when there is neither; response and
-  appointment dates, *Référent : …*. Every status is glyph + text. **Quick planning**: *Planifier* / *Replanifier*
-  (not for *Ignoré*), on its own line under the badges, opens a popover (`QuickWeekPlanner.tsx`) that reads the prospect (version, cadence proposal) and saves the week only
-  through `PATCH /api/prospects/{id}/tracking` — no `status` is sent, so a neutral person stays neutral (handoff Task
-  06); errors show in the popover (French refusal copy of the editor), a 409 `conflict` reloads the prospect;
-  once loaded, the year select takes the focus. The outcome (*Semaine S42 enregistrée.*, plus *N messages non envoyés
-  annulés.* when the answer's `cancelled_messages` is not zero) is announced in the list's single live region.
+  independent indicators from `frontend/src/prospection/ContactBadges.tsx`. One indicates the effective
+  contact decision, the other the recorded commercial outcome if present. Lifecycle exclusions appear
+  separately. Contact decisions are edited on the prospect sheet without scheduling an e-mail.
   Keyboard: Tab reaches each person, ↑/↓/Home/End move between people, Enter opens. Three columns at 1280–1920 px,
   two then one in narrower workspaces.
 - **States** — loading (*Chargement des prospects…*), errors with *Réessayer* (list and counters separately), empty

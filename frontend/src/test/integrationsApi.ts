@@ -2,6 +2,7 @@ import { vi } from 'vitest'
 
 import type { Diagnostic } from '../api/toolboxDiagnostic'
 import type {
+  BookingResult,
   CalendlyCheck,
   CalendlyEvents,
   HumanizerKeyCheck,
@@ -97,6 +98,7 @@ interface IntegrationsStubOptions {
   humanizerCheck?: HumanizerKeyCheck
   // The answer of « Tester le jeton » (Calendly).
   calendlyCheck?: CalendlyCheck
+  booking?: (body: { link: string; start: string }) => BookingResult
   // The answer of `GET …/calendly/events` (default: no meeting).
   calendlyEvents?: CalendlyEvents
   // The last « Tester la Toolbox » run the server holds (null: none), and what a new run answers.
@@ -140,6 +142,10 @@ export function stubIntegrationsApi(options: IntegrationsStubOptions = {}) {
     if (method === 'POST' && url.pathname === '/api/settings/integrations/humanizer/check') {
       checks.push(Date.now())
       return json(200, options.humanizerCheck ?? { ok: true, code: null, elapsed_ms: 310 })
+    }
+    if (method === 'POST' && url.pathname === '/api/settings/integrations/calendly/availability' && options.booking) {
+      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { link: string; start: string }
+      return json(200, options.booking(body))
     }
     if (method === 'POST' && url.pathname === '/api/settings/integrations/calendly/check') {
       return json(

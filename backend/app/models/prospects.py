@@ -86,6 +86,9 @@ class Prospect(UUIDPrimaryKeyMixin, OrganizationOwnedMixin, TimestampMixin, Base
     )
     # NULL = current employment context (company/role/title/activity) not verified.
     employment_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A contact decision never fabricates a send. A later confirmed send takes precedence.
+    contact_override: Mapped[bool | None] = mapped_column()
+    contact_override_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Durable opposition, independent of the contact-tracking stage. Clearing it is only possible
     # through `services.prospects.clear_do_not_contact` (guarded by a database trigger).
     contactability_status: Mapped[ContactabilityStatus] = mapped_column(
@@ -94,8 +97,8 @@ class Prospect(UUIDPrimaryKeyMixin, OrganizationOwnedMixin, TimestampMixin, Base
     )
     do_not_contact_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     do_not_contact_reason: Mapped[str | None] = mapped_column(Text)
-    # The member (login account) this fiche is: members are also in the prospect base, as
-    # do_not_contact, so the relations graph and proximity see them (`services/member_prospects.py`).
+    # Members are also do_not_contact prospects for the relations graph and proximity
+    # calculations. See services/member_prospects.py.
     member_user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), unique=True
     )

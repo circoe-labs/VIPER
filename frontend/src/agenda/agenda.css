@@ -1,6 +1,8 @@
 .agenda {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
+  overflow-wrap: anywhere;
 }
 
 .agenda-muted {
@@ -419,6 +421,48 @@
 /* --- phone: the grid becomes a list of the days that have something --- */
 
 @media (max-width: 48rem) {
+  .agenda .page-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-4);
+    margin-bottom: 0;
+  }
+
+  .agenda .page-header__actions > button {
+    flex: 1 1 15rem;
+  }
+
+  .agenda-toolbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+    column-gap: var(--space-2);
+  }
+
+  .agenda-toolbar__nav {
+    display: contents;
+  }
+
+  .agenda-toolbar__title {
+    grid-column: span 2;
+    min-width: 0;
+    font-size: var(--text-md);
+  }
+
+  .agenda-toolbar__nav > :last-child {
+    grid-column: span 2;
+    justify-self: start;
+  }
+
+  .agenda-toolbar__views {
+    grid-column: span 2;
+    justify-self: end;
+  }
+
+  .agenda-reminders__line button {
+    white-space: normal;
+    height: auto;
+  }
+
   .agenda-season { padding: 12px; gap: var(--space-2); }
   .agenda-season__decorations { gap: 8px; padding: 0; font-size: 25px; }
   .agenda-season__decorations span:first-child { display: none; }

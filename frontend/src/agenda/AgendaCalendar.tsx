@@ -7,6 +7,7 @@ import type { Point } from '../ui/floating'
 import { type AgendaView, dayFull, dayNumber, sameMonth, timeOf, weekdayShort } from './dates'
 import { who } from './AppointmentParts'
 import { frenchHolidays } from './holidays'
+import { SeasonBanner } from './SeasonBanner'
 import { calendarMood, type Celebration, celebrationsFor } from './seasonal'
 
 const MAX_CHIPS_IN_MONTH = 3
@@ -83,6 +84,7 @@ export function AgendaCalendar({ days, anchor, today, view, byDay, onOpen, onMen
 
   return (
     <div className={`agenda-grid agenda-grid--${view} agenda-grid--${mood.season}`}>
+      <SeasonBanner day={anchor} />
       <div className="agenda-grid__head" aria-hidden="true">
         {WEEKDAYS.map((weekday) => (
           <span key={weekday}>{weekday}</span>

@@ -94,6 +94,9 @@ def test_initialize_and_tools_list(client: TestClient, db_session: Session) -> N
         "viper_log_mission_activity",
         "viper_end_mission_session",
         "viper_get_mission_session",
+        "viper_write_records",
+        "viper_preview_deletion",
+        "viper_delete_records",
     ]
     assert tools[0]["inputSchema"]["type"] == "object"
 

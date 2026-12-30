@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.actor import ActorContext, ActorType
+from app.core.identifiers import luhn_valid
 from app.core.security import hash_password
 from app.models import (
     AuditLogEntry,
@@ -31,7 +32,6 @@ from app.models.enums import ContactMessageStatus, OriginType, PhoneType, SendSo
 from app.models.organizations import OrganizationRole
 from app.services import audit
 from app.services.audit import AuditContext, AuditSource
-from app.services.companies import luhn_valid
 
 OPERATOR = ActorContext(type=ActorType.HUMAN, display="Opératrice Test", id="test-user")
 # Attribution of test setup data written directly through the ORM (fixtures, builders).
@@ -227,7 +227,9 @@ def referent_user(
     first_name: str, last_name: str, email: str | None = None, *, active: bool = True
 ) -> User:
     """A member to name as the referent of a dossier or a meeting (not added to a session)."""
-    ascii_name = unicodedata.normalize("NFKD", f"{first_name}.{last_name}").encode("ascii", "ignore")
+    ascii_name = unicodedata.normalize("NFKD", f"{first_name}.{last_name}").encode(
+        "ascii", "ignore"
+    )
     slug = re.sub(r"[^a-z0-9]+", ".", ascii_name.decode().lower()).strip(".")
     return User(
         email=email or f"{slug}@referents.test",

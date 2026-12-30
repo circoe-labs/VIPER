@@ -35,6 +35,7 @@ const PLANNING = {
     ...DASHBOARD,
     categories: [
       { category: 'contacted', count: 4 },
+      { category: 'to_contact', count: 3 },
       { category: 'response_received', count: 2 },
       { category: 'appointment_obtained', count: 1 },
       { category: 'email_error', count: 6 },
@@ -126,35 +127,21 @@ describe('Contact page', () => {
 
     stubContactApi({ dashboard: contactDashboard({ dispatch: { active: false, reason: 'disabled', scheduled_count: 0, overdue_count: 0 } }) })
     renderApp('/contact')
-    expect(await screen.findByRole('heading', { level: 2, name: /^Prospects à contacter/ })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: /^Suivi des envois/ })).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('starts on the people to contact, behind capsules that each open one list', async () => {
+  it('starts on the sent journal with the unsent prospects in their own list', async () => {
     const api = stubContactApi({ dashboard: PLANNING, rows: rows() })
     renderApp('/contact')
-
-    expect(await screen.findByRole('heading', { level: 2, name: /^Prospects à contacter/ })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /Suivi des envois/ })).toBeVisible()
+    expect(sent(api.requests, 'GET', LIST)).toHaveLength(0)
+    const nav = within(screen.getByRole('navigation', { name: 'Suivi commercial' }))
+    expect(nav.queryByText(/Relances à faire|En retard/)).toBeNull()
+    await userEvent.click(await nav.findByRole('link', { name: /^À contacter.*3/ }))
     await openList('Prospects à contacter')
-    expect(lastListParams(api.requests)).toEqual({ category: 'to_send', sort: 'due', limit: '200', offset: '0', rank: '0' })
-    expect(sent(api.requests, 'GET', '/api/contact/scheduling')).toHaveLength(0)
-
-    const capsules = within(screen.getByRole('navigation', { name: 'Suivi commercial' }))
-    const expected: [string, string, string][] = [
-      ['À contacter', '3', 'to_contact'],
-      ['Relances à faire', '5', 'follow_ups'],
-      ['En retard', '4', 'overdue'],
-      ['Contactés', '4', 'contacted'],
-      ['Réponses', '2', 'responses'],
-      ['RDV pris', '1', 'appointments'],
-      ['Erreurs mail', '6', 'mail_errors'],
-    ]
-    for (const [label, count, view] of expected) {
-      const link = capsules.getByRole('link', { name: new RegExp(`^${label}\\s*${count}`) })
-      expect(link).toHaveAttribute('href', `/contact?view=${view}`)
-    }
-    expect(capsules.getByRole('link', { name: /^À contacter/ })).toHaveAttribute('aria-current', 'page')
-    expect(capsules.getByRole('link', { name: /^À contacter/ })).toHaveTextContent('dont 1 en retard')
+    expect(lastListParams(api.requests)).toEqual({ category: 'to_contact', sort: 'company', limit: '200', offset: '0' })
+    expect(screen.queryByLabelText('Semaine d’envoi')).toBeNull()
   })
 
   it('never invents a figure the planning does not carry', async () => {
@@ -166,16 +153,16 @@ describe('Contact page', () => {
     expect(capsules.queryByText(/devis|opportunit|inactif/i)).not.toBeInTheDocument()
   })
 
-  it('opens the contacted list from its capsule, with the repartition chart', async () => {
+  it('opens the contacted list from its capsule, independently of the journal', async () => {
     const api = stubContactApi({ dashboard: PLANNING, rows: rows() })
     const { router } = renderApp('/contact')
-    await userEvent.click(await screen.findByRole('link', { name: /^Contactés/ }))
+    await userEvent.click(await screen.findByRole('link', { name: /^Déjà contacté/ }))
     const list = await openList()
     expect(router.state.location.search).toBe('?view=contacted')
     expect(within(list).getAllByRole('listitem')).toHaveLength(4)
     expect(screen.getByRole('heading', { level: 2, name: /^Prospects contactés/ })).toHaveTextContent('4 prospects')
     expect(lastListParams(api.requests)).toEqual({ category: 'contacted', sort: 'company', limit: '200', offset: '0' })
-    expect(screen.getByRole('region', { name: 'Graphique des contacts' })).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Graphique des contacts' })).toBeNull()
   })
 
   it('lists the replies, the appointments and the mail errors from their own category', async () => {
@@ -192,16 +179,22 @@ describe('Contact page', () => {
     expect(router.state.location.search).toBe('?view=mail_errors')
   })
 
-  it('lists the people to contact week by week, the week living in the URL', async () => {
-    const api = stubContactApi({ dashboard: PLANNING, rows: rows() })
-    const { router } = renderApp('/contact?view=to_contact')
-    await userEvent.click(await screen.findByText('Filtres', { selector: 'summary' }))
-    const select = await screen.findByRole('combobox', { name: 'Semaine d’envoi' })
-    // Past weeks are overdue, not « upcoming »: only this week and the next ones are offered.
-    expect(within(select).getAllByRole('option').map((option) => option.getAttribute('value'))).toEqual(['', '2026-W40', '2026-W42'])
-    await userEvent.selectOptions(select, '2026-W42')
-    await waitFor(() => { expect(router.state.location.search).toBe('?view=to_contact&week=2026-W42') })
-    await waitFor(() => { expect(lastListParams(api.requests)).toMatchObject({ category: 'to_send', rank: '0', week: '2026-W42' }) })
+  it('filters actual sends, shows the message and keeps the selected period in the link', async () => {
+    const [row] = rows()
+    const api = stubContactApi({ rows: rows(), journal: {
+      items: [{ id: 'm1', recipient: 'Jean Exemple', subject: 'Un sujet', body_text: 'Message envoyé', company: 'Alpha',
+        address: 'jean@example.org', job: 'Responsable transport', sent_at: '2026-10-12T08:00:00Z', source: 'worker',
+        reply_at: '2026-10-13T10:00:00Z', error_at: null, warehouse_id: null, prospect_id: row?.id ?? null }],
+      total: 1, periods: [{ start: '2026-10-12', sent: 1, replies: 1, errors: 0 }],
+    } })
+    renderApp('/contact')
+    expect(await screen.findByText('1 réponse · 0 erreur')).toBeVisible()
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Statistiques' }), 'month')
+    await userEvent.click(await screen.findByText('Jean Exemple'))
+    expect(screen.getByText('Message envoyé')).toBeVisible()
+    expect(screen.getByText(/Réponse enregistrée sur la fiche/)).toBeVisible()
+    expect(screen.getByRole('link', { name: /Ouvrir la fiche et relancer/ }).getAttribute('href')).toContain('period=month')
+    expect(sent(api.requests, 'GET', '/api/contact/sent').at(-1)?.search).toContain('period=month')
   })
 
   it('says the effective schedule of a scheduled mail: never « à préparer », never late', async () => {
@@ -209,42 +202,13 @@ describe('Contact page', () => {
     const planned = contactRow('Lena', 'Prête', { next_step: 'contact', planned_contact_at: '2026-09-20T08:00:00Z', messages: { contact: 'scheduled' }, send })
     const missed = contactRow('Max', 'Resté', { next_step: 'contact', planned_contact_at: '2026-09-20T08:00:00Z', messages: { contact: 'validated' }, send: { ...send, state: 'missed', reason: 'send_draft_not_found', at: '2026-10-06T07:00:00Z', needs_sent_check: true } })
     stubContactApi({ dashboard: PLANNING, rows: [planned, missed] })
-    const first = renderApp('/contact')
+    renderApp('/contact?view=to_contact')
     const list = await openList('Prospects à contacter')
     const [ready, back] = within(list).getAllByRole('listitem') as [HTMLElement, HTMLElement]
     expect(ready).toHaveTextContent('Programmé')
     expect(ready).toHaveTextContent('Contact programmé le 12 oct. 2026')
     expect(ready).not.toHaveTextContent(/À préparer|Échéance/)
-    expect(back).toHaveTextContent('Non parti')
-    expect(back).toHaveTextContent('Contact prévu le 12 oct. 2026')
-    expect(back).toHaveTextContent('brouillon introuvable dans Infomaniak')
-    expect(back).toHaveTextContent('Échéance Contact')
-    first.unmount()
-
-    stubContactApi({ dashboard: PLANNING, rows: [planned, missed] })
-    renderApp('/contact?view=overdue')
-    const overdue = await openList('Envois en retard')
-    expect(within(overdue).queryByText('Lena Prête')).not.toBeInTheDocument()
-    expect(within(overdue).getByText('Max Resté')).toBeInTheDocument()
-  })
-
-  it('narrows « to send » to the late sends and to the follow-ups, never beyond what the rows say', async () => {
-    const late = contactRow('Lena', 'Retard', { next_step: 'contact', planned_contact_at: '2026-09-20T08:00:00Z', messages: {} })
-    const week = contactRow('Wim', 'Semaine', { next_step: 'r1', planned_contact_at: '2026-09-30T08:00:00Z', messages: { contact: 'sent' } })
-    const first = contactRow('Fay', 'Premier', { next_step: 'contact', planned_contact_at: '2026-09-30T08:00:00Z', messages: {} })
-    stubContactApi({ dashboard: PLANNING, rows: [late, week, first] })
-    const { unmount } = renderApp('/contact?view=overdue')
-    const overdue = await openList('Envois en retard')
-    expect(within(overdue).getAllByRole('listitem')).toHaveLength(1)
-    expect(within(overdue).getByText('Lena Retard')).toBeInTheDocument()
-    expect(within(overdue).getByText('Échéance Contact')).toBeInTheDocument()
-    unmount()
-
-    stubContactApi({ dashboard: PLANNING, rows: [late, week, first] })
-    renderApp('/contact?view=follow_ups')
-    const followUps = await openList('Relances à faire cette semaine')
-    expect(within(followUps).getAllByRole('listitem')).toHaveLength(1)
-    expect(within(followUps).getByText('Wim Semaine')).toBeInTheDocument()
+    expect(back).not.toHaveTextContent(/Échéance|À vérifier|Non parti/)
   })
 
   it('explains when no prospect has been contacted yet', async () => {
@@ -259,9 +223,8 @@ describe('Contact page', () => {
     await openList()
     await userEvent.type(screen.getByRole('searchbox'), 'alpha')
     await waitFor(() => { expect(router.state.location.search).toBe('?view=contacted&q=alpha'); })
-    const list = await openList()
-    expect(within(list).getAllByRole('listitem')).toHaveLength(1)
-    expect(within(list).getByText('Jean Exemple')).toBeInTheDocument()
+    await waitFor(async () => { expect(within(await openList()).getAllByRole('listitem')).toHaveLength(1) })
+    expect(within(await openList()).getByText('Jean Exemple')).toBeInTheDocument()
     expect(lastListParams(api.requests)).toMatchObject({ category: 'contacted', q: 'alpha' })
   })
 
@@ -289,7 +252,7 @@ describe('Contact page', () => {
   it('keeps old cohort links usable without showing a cohort category', async () => {
     stubContactApi({ rows: rows() })
     renderApp('/contact?section=S39')
-    expect(await openList('Prospects à contacter')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /Suivi des envois/ })).toBeVisible()
     expect(screen.queryByRole('button', { name: /^S39/ })).not.toBeInTheDocument()
   })
 
@@ -305,7 +268,7 @@ describe('Contact page', () => {
     await waitFor(() => {
       const text = screen.getAllByRole('alert').map((alert) => alert.textContent).join(' ')
       expect(text).toContain('Compteurs indisponibles')
-      expect(text).toContain('Graphique indisponible')
+      expect(text).toContain('Filtres indisponibles')
     })
     expect(within(screen.getByRole('navigation', { name: 'Suivi commercial' })).getByRole('button', { name: 'Réessayer' })).toBeInTheDocument()
   })
@@ -339,7 +302,8 @@ describe('Contact page', () => {
     overview.bars = overview.bars.map((bar, slot) => (slot === 0 ? { ...bar, send_date: '2026-10-05' } : bar))
     const api = stubContactApi({ rows: rows(), overview })
     renderApp(CONTACTED)
-    expect(await screen.findByRole('region', { name: 'Graphique des contacts' })).toBeVisible()
+    await openList()
+    expect(screen.queryByRole('region', { name: 'Graphique des contacts' })).toBeNull()
     expect(screen.queryByText('05/10/2026')).not.toBeInTheDocument()
     expect(screen.queryByText('Aucun repère')).not.toBeInTheDocument()
     expect(document.querySelector('.contacts-chart input[type="date"]')).toBeNull()

@@ -279,7 +279,7 @@ def test_an_oauth_connector_whose_approver_is_gone_may_do_nothing(
 ) -> None:
     _, answer = connect(anonymous_client, client)
     access = answer["access_token"]
-    assert whoami(anonymous_client, access)["capabilities"] == list(caps.CAPABILITIES)
+    assert whoami(anonymous_client, access)["capabilities"] == caps.defaults(AgentMode.INTERACTIVE)
 
     # What `ON DELETE SET NULL` leaves when the approving account is deleted.
     db_session.execute(update(OAuthAuthorization).values(user_id=None))
@@ -305,7 +305,7 @@ def test_whoami_for_an_oauth_connector(
     assert me["label"] == "ChatGPT (OAuth)"
     assert me["delegated_user"]["email"] == PILOT_EMAIL
     assert me["delegated_user"]["role"] == "admin"
-    assert me["capabilities"] == list(caps.CAPABILITIES)
+    assert me["capabilities"] == caps.defaults(AgentMode.INTERACTIVE)
 
     # The role is read at each call: a person demoted to member loses `missions.cancel`.
     person = pilot(db_session)
@@ -408,7 +408,9 @@ def test_nobody_grants_more_than_their_role(client: TestClient, db_session: Sess
     assert refused.json()["detail"]["code"] == "forbidden"
     # « Créer un jeton » offers only what the role allows, so the refusal is not the first hint.
     grantable = client.get("/api/settings/mcp").json()["grantable"]
-    assert grantable == [name for name in caps.CAPABILITIES if name != "missions.cancel"]
+    assert grantable == [
+        name for name in caps.CAPABILITIES if name not in caps.DIRECT_RECORDS | {"missions.cancel"}
+    ]
 
     unknown = client.post(AGENTS, json={"label": "X", "capabilities": ["missions.delete"]})
     assert unknown.status_code == 422
@@ -483,7 +485,7 @@ def test_0025_backfills_workers_and_oauth_connectors_and_downgrades(
     assert (rows[worker].provider, rows[worker].mode) == ("other", "worker")
     assert rows[worker].capabilities == caps.defaults(AgentMode.WORKER)
     assert (rows[connector].provider, rows[connector].mode) == ("chatgpt", "interactive")
-    assert rows[connector].capabilities == list(caps.CAPABILITIES)
+    assert rows[connector].capabilities == caps.defaults(AgentMode.INTERACTIVE)
 
     command.downgrade(config, "0024")
     with engine.connect() as connection:

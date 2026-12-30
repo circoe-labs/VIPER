@@ -20,7 +20,7 @@ dialog open, with the outcome. Edits survive a sub-tab change (every pane stays 
 | --- | --- |
 | **OpenAI** | *Connexion*: API key (write-only), model; *Avancé*: API address, timeout, retries. Footer: *Tester la clé*, *Effacer…*. |
 | **CIRCOE Toolbox** | *Connexion* (state, who/when/until, last failure, **Se connecter / Reconnecter**, *Actualiser*, *Se déconnecter…*), *Envoi programmé*, *Méthodes* (only when connected; read live on demand), *Diagnostic* (« Tester la Toolbox »), *Avancé* (server and return addresses; opens first when an address is missing). |
-| **Calendly** | *Connexion* (personal token, write-only, *Tester*, *Retirer*), *Lien de rendez-vous* (`contact_booking_url`), *Rendez-vous à venir* (30 days, read live, read only). |
+| **Calendly** | *Connexion* (personal token, write-only, *Tester*, *Retirer*), *Lien de rendez-vous* (check a week, choose an active link and save `contact_booking_url`), *Rendez-vous à venir* (30 days, read live, read only). |
 | **HumanGPT** | one pane: switch, key (write-only), minimal score; footer *Tester*, *Créer la clé*, *Effacer*. |
 
 **Adding a connection = adding a descriptor, not a page** (`frontend/src/config-ai/connections/connection.tsx`): `id`,
@@ -50,8 +50,8 @@ Details of each connection's behaviour:
 - **Calendly** — personal access token `calendly_api_token` (write-only, same private file and masking as the other
   secrets); `POST /api/settings/integrations/calendly/check` (*Tester*) answers `{ok, code, account}`;
   `GET /api/settings/integrations/calendly/events` reads the next 30 days live (read only, the list the agent's tool
-  answers); the booking link the AI copies into mails (`contact_booking_url`) is its *Lien de rendez-vous* tab. It is a
-  connection like the others: if the service changes, only its descriptor does.
+  answers). The *Lien de rendez-vous* tab checks public availability independently from the imported bookings.
+  See the troubleshooting steps below.
 - **No « Expéditeur » card** — the Toolbox sends from the connected account's default mailbox.
 - **CIRCOE Toolbox** (S6) — **« Se connecter à CIRCOE Toolbox »** works out of the box (built-in server address, the
   page's own return address); *Avancé*: server address (changing it while connected asks for a confirmation and
@@ -64,6 +64,31 @@ Through the Toolbox (MCP server over HTTP, OAuth 2.1) a validated Contact/R1/R2 
 **Infomaniak** mailbox and an invalidated or cancelled one loses it: [`contact.md`](contact.md) § CIRCOE Toolbox.
 Decision: C-20 in the decision log. Tests and E2E use local fakes only — no real call to OpenAI, the Toolbox or
 Infomaniak was ever made (Contact port P6).
+
+## Calendly availability and Agenda imports
+
+1. In *Config AI → Connexions → Calendly → Connexion*, test the saved token and check the account.
+   The test reads `/users/me`. A successful response proves access to that account only.
+2. Under *Lien de rendez-vous*, choose today or a future first day and select *Vérifier les créneaux*.
+   `POST /api/settings/integrations/calendly/availability` takes the draft `link` and an ISO `start` date.
+   VIPER lists authorized event types through `/event_types` (organization, falling back to the user).
+   It matches the page path without URL parameters. Only HTTPS Calendly scheduling links from active
+   types appear in the selector. The server never fetches a draft URL and never creates a booking.
+3. For a match, VIPER requests `/event_type_available_times` for seven Paris dates starting on the
+   chosen day, excluding past times. It reports distinct available starts and the first opening.
+   Where [Calendly allows availability diagnostics](https://developer.calendly.com/release-notes/2026/12/9),
+   VIPER also shows calendar conflicts, daily limits and holidays. If Calendly denies those details,
+   VIPER retries without `include_unavailable`. Empty results apply to the selected dates only.
+4. For a disabled or unmatched link, select a current event type to check it, then use *Enregistrer*
+   to update `contact_booking_url` for subsequent generated messages and `{lien_rdv}` substitutions.
+   No existing draft or sent mail changes. For an empty week, check the date range, notice period,
+   opening hours and connected calendars in Calendly. Google Calendar conflicts and event creation
+   are managed there. VIPER does not have a separate Google Calendar connection.
+5. In *Agenda*, *Synchroniser avec Calendly* reads scheduled events from the previous 30 through
+   the next 180 days. The report separates events read from appointments created, updated and
+   cancelled. A repeat sync can read an unchanged event and create nothing. A zero-event response
+   and a failed request have distinct messages. The last automatic result lives in the API worker
+   process, resets with its configuration and refreshes on screen every minute while Agenda is open.
 
 ## Scoring prospect (`/config-ai/scoring`)
 

@@ -110,8 +110,11 @@ describe('AI drafting in the mail editor', () => {
     expect(without.api.requests.some((request) => request.path.endsWith('/generate'))).toBe(false)
   })
 
-  it('only the step to send next is prepared: opening another one leaves it empty', async () => {
+  it('never generates a follow-up until asked, even if it is the next message', async () => {
     const { api, id } = open({}, {}, true, 'r1')
+    expect(await screen.findByRole('textbox', { name: 'Objet' })).toHaveValue('')
+    expect(api.requests.some((request) => request.path.endsWith('/generate'))).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Générer avec l’IA' }))
     await waitFor(() => {
       expect(screen.getByRole('textbox', { name: 'Objet' })).toHaveValue('Objet IA 1')
     })
@@ -150,7 +153,7 @@ describe('AI drafting in the mail editor', () => {
       replace: true,
     })
     expect(announced()).toContain('Il est repassé en Brouillon : à revalider.')
-    expect(within(screen.getByRole('tablist', { name: 'Étapes de la séquence' })).getByRole('tab', { name: /^Contact/ })).toHaveTextContent(
+    expect(within(screen.getByRole('tablist', { name: 'Messages et relances facultatives' })).getByRole('tab', { name: /^Contact/ })).toHaveTextContent(
       'Brouillon',
     )
   })
@@ -223,9 +226,9 @@ describe('AI drafting in the mail editor', () => {
     await user.type(within(settings).getByRole('textbox', { name: 'Consignes supplémentaires' }), 'Plus court')
     await user.click(within(settings).getByRole('radio', { name: '4' }))
     await user.click(within(settings).getByRole('button', { name: 'OK' }))
-    const tablist = screen.getByRole('tablist', { name: 'Étapes de la séquence' })
-    await user.click(within(tablist).getByRole('tab', { name: /^R1/ }))
-    // R1 has its own settings: still the defaults.
+    const tablist = screen.getByRole('tablist', { name: 'Messages et relances facultatives' })
+    await user.click(within(tablist).getByRole('tab', { name: /^Relance manuelle/ }))
+    // Relance manuelle has its own settings: still the defaults.
     await user.click(screen.getByRole('button', { name: 'Paramètres avancés' }))
     expect(within(await screen.findByRole('dialog', { name: 'Paramètres avancés' })).getByRole('textbox', { name: 'Consignes supplémentaires' })).toHaveValue('')
     await user.click(screen.getByRole('button', { name: 'OK' }))
@@ -237,7 +240,7 @@ describe('AI drafting in the mail editor', () => {
     await user.click(within(again).getByRole('button', { name: 'OK' }))
 
     await user.click(screen.getByRole('button', { name: 'Générer avec l’IA' }))
-    await user.click(within(tablist).getByRole('tab', { name: /^R1/ }))
+    await user.click(within(tablist).getByRole('tab', { name: /^Relance manuelle/ }))
     expect(screen.getByRole('button', { name: 'Générer avec l’IA' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'L’IA rédige déjà le message Contact : attendez qu’elle ait fini pour générer celui-ci.' })).toBeInTheDocument()
   })
@@ -278,10 +281,10 @@ describe('AI drafting in the mail editor', () => {
   })
 
   it('is disabled on a scheduled message and absent on a sent one', async () => {
-    open({ contact: message('contact', 'scheduled'), r1: message('r1', 'sent') })
+    open({ contact: message('contact', 'sent'), r1: message('r1', 'scheduled') }, {}, true, 'r1')
     expect(await screen.findByRole('button', { name: 'Régénérer avec l’IA' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Message programmé : déprogrammez-le avant de le régénérer.' })).toBeInTheDocument()
-    await userEvent.click(within(screen.getByRole('tablist', { name: 'Étapes de la séquence' })).getByRole('tab', { name: /^R1/ }))
+    await userEvent.click(within(screen.getByRole('tablist', { name: 'Messages et relances facultatives' })).getByRole('tab', { name: /^Contact/ }))
     expect(screen.queryByRole('button', { name: /avec l’IA/ })).toBeNull()
   })
 })

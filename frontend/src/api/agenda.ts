@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { apiGet, apiRequest } from './client'
+import { apiGet, apiRequest, SAVE_TIMEOUT_MS } from './client'
 import { refreshAfterWrite } from './refresh'
 
 // Mirrors backend/app/api/routes/agenda.py: the appointments taken (synced from Calendly or typed by hand), their
@@ -65,12 +65,22 @@ export interface AppointmentPatch {
 
 export interface SyncResult {
   ok: boolean
+  read: number | null
   // `calendly_not_configured`, `calendly_unauthorized`, `calendly_unreachable`… when not ok.
   code: string | null
   created: number
   updated: number
   cancelled: number
 }
+
+interface Appointments {
+  items: Appointment[]
+  automatic_sync: SyncResult
+  last_sync_at: string | null
+}
+
+// Picks up changes from the server's automatic import while Agenda stays open.
+const AGENDA_REFRESH_MS = 60_000
 
 export interface Reminders {
   today: Appointment[]
@@ -92,14 +102,16 @@ export const agendaKeys = {
 export function useAppointments(range: AgendaRange) {
   return useQuery({
     queryKey: agendaKeys.range(range),
+    refetchInterval: AGENDA_REFRESH_MS,
     queryFn: ({ signal }) =>
-      apiGet<{ items: Appointment[] }>(`/agenda/appointments?start=${range.start}&end=${range.end}`, signal),
+      apiGet<Appointments>(`/agenda/appointments?start=${range.start}&end=${range.end}`, signal),
   })
 }
 
 export function useReminders() {
   return useQuery({
     queryKey: agendaKeys.reminders,
+    refetchInterval: AGENDA_REFRESH_MS,
     queryFn: ({ signal }) => apiGet<Reminders>('/agenda/reminders', signal),
   })
 }
@@ -118,7 +130,7 @@ export function useAgendaMutations() {
       onSuccess: refresh,
     }),
     sync: useMutation({
-      mutationFn: () => apiRequest<SyncResult>('POST', '/agenda/sync'),
+      mutationFn: () => apiRequest<SyncResult>('POST', '/agenda/sync', { timeoutMs: SAVE_TIMEOUT_MS }),
       onSuccess: refresh,
     }),
   }

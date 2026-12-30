@@ -52,6 +52,8 @@ from app.repositories import taxonomies as taxonomy_repository
 from app.services import (
     audit,
     contact_channels,
+    deletion,
+    eligibility,
     email_identity,
     lifecycle_view,
     prospects,
@@ -63,9 +65,11 @@ from app.services.contact_message_cancellation import (
     NOTHING,
     Cancellation,
     cancel_if_ineligible,
+    stop_warehouse_drafts,
 )
 from app.services.contact_recipients import Followed
 from app.services.contact_sequences import CohortRef, prospect_sequence
+from app.services.contact_status import ContactStatus, get_contact_status, set_contact_status
 from app.services.contact_tracking import ContactTrackingInput, apply_contact_tracking
 from app.services.contact_workflow import PauseReason, state_reached_at, step_code
 from app.services.email_identity import Doubt
@@ -293,6 +297,7 @@ class SourceView:
 @dataclass(frozen=True, slots=True)
 class ProspectView:
     id: uuid.UUID
+    contact_status: ContactStatus
     # Opaque aggregate version to send back with the next write (optimistic concurrency).
     version: str
     civility: Civility | None
@@ -421,9 +426,7 @@ def _tracking_view(session: Session, tracking: ContactTracking | None) -> Tracki
         appointment_on=appointment[0] if appointment else None,
         appointment_time=appointment[1] if appointment else None,
         referent=(
-            ValueRef(referent.id, referent.display_name, referent.is_active)
-            if referent
-            else None
+            ValueRef(referent.id, referent.display_name, referent.is_active) if referent else None
         ),
         status_since=since,
     )
@@ -476,6 +479,7 @@ def get_view(session: Session, prospect_id: uuid.UUID, clock: EditorClock) -> Pr
     return ProspectView(
         id=prospect.id,
         version=aggregate_version(session, prospect.id),
+        contact_status=get_contact_status(session, prospect.id),
         civility=prospect.civility,
         first_name=prospect.first_name,
         last_name=prospect.last_name,
@@ -735,6 +739,19 @@ def _locked(session: Session, prospect_id: uuid.UUID, version: str) -> Prospect:
     return prospect
 
 
+def update_contact_status(
+    session: Session,
+    actor: ActorContext,
+    prospect_id: uuid.UUID,
+    version: str,
+    status: ContactStatus,
+    clock: EditorClock,
+) -> ProspectView:
+    _locked(session, prospect_id, version)
+    set_contact_status(session, actor, prospect_id, status)
+    return get_view(session, prospect_id, clock)
+
+
 def create_prospect(
     session: Session,
     actor: ActorContext,
@@ -870,6 +887,16 @@ def delete_prospect(
     prospect = _locked(session, prospect_id, version)
     if prospect.contactability_status is ContactabilityStatus.DO_NOT_CONTACT:
         raise DoNotContactError("A do-not-contact prospect cannot be deleted.")
+    deletion.check_mail_history(session, [prospect_id], lock=True)
+    # Keep the remote draft IDs attached. The contact_messages cascade queues each
+    # cleanup as "deleted" via queue_remote_draft_on_delete (migration 0011).
+    stop_warehouse_drafts(
+        session,
+        actor,
+        eligibility.warehouse_recipients_of(prospect_id),
+        "prospect_deleted",
+        datetime.now(UTC),
+    )
     audit.annotate(session, actor, prospect)
     session.delete(prospect)
     session.flush()

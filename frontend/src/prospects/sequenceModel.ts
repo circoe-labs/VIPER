@@ -15,7 +15,7 @@ import { formatDay, TRACKING_LABELS } from '../prospection/labels'
 export function validationText(cohort: CohortRef | null): string {
   if (cohort === null) return 'Non validé'
   if (cohort.out_of_campaign) return `${cohort.code} — validé hors campagne`
-  return cohort.starts_on ? `${cohort.code} — premier envoi le ${formatDay(cohort.starts_on)}` : cohort.code
+  return cohort.starts_on ? `${cohort.code} — groupe du ${formatDay(cohort.starts_on)}` : cohort.code
 }
 
 // The option of a cohort in a picker: « S39 — 28 sept. 2026 », « S0 — validé hors campagne ».
@@ -30,7 +30,7 @@ export function pauseText(place: Place, state: TrackingStatus): string | null {
     case null:
       return null
     case 'no_cohort':
-      return 'Aucune semaine de contact : le prospect n’est pas validé, aucun envoi n’est prévu.'
+      return 'Aucun envoi prévu.'
     case 'out_of_campaign':
       return 'S0 : validé mais hors campagne, aucun envoi n’est prévu.'
     case 'state':
@@ -44,11 +44,10 @@ export function pauseText(place: Place, state: TrackingStatus): string | null {
     case 'excluded':
       return 'Exclu temporairement (fiche ou entreprise) : aucun envoi tant qu’il n’est pas réintégré.'
     case 'sequence_closed':
-      return 'Relance terminée (séquence close) : plus de relance automatique, le prospect reste contactable.'
     case 'finished':
-      return `Relance terminée (R${String(place.max_follow_ups)} envoyée) : plus de relance automatique, le prospect reste contactable.`
+      return 'Aucun envoi prévu. Vous pouvez préparer un nouveau message.'
     case 'email_error':
-      return 'Erreur sur le mail ouverte : aucun envoi n’est dû tant qu’elle n’est pas résolue.'
+      return 'Erreur sur le mail signalée. Vérifiez l’adresse avant tout nouvel envoi.'
   }
 }
 

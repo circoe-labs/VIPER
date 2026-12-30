@@ -52,6 +52,7 @@ from app.models.prospects import (
 )
 from app.services import history, prospect_editor, prospect_notes
 from app.services.contact_channels import ChannelItem
+from app.services.contact_status import ContactStatus
 from app.services.contact_workflow import PauseReason
 from app.services.errors import InvalidFieldError
 from app.services.prospect_data_quality import DataQualityConfig, DataQualityScore
@@ -311,6 +312,7 @@ class SourceOut(BaseModel):
 
 
 class ProspectOut(BaseModel):
+    contact_status: ContactStatus
     id: uuid.UUID
     version: str
     civility: Civility | None
@@ -497,6 +499,27 @@ def tracking_update(body: TrackingPatch) -> TrackingUpdate:
     if body.status is None:
         raise InvalidFieldError("status", "Nothing to change.", "empty")
     return TrackingUpdate(status=body.status)
+
+
+class ContactStatusPatch(StrictModel):
+    version: Version
+    status: ContactStatus
+
+
+@router.patch("/{prospect_id}/contact-status")
+def update_contact_status(
+    prospect_id: uuid.UUID,
+    body: ContactStatusPatch,
+    session: SessionDep,
+    actor: CurrentActor,
+    clock: ClockDep,
+) -> ProspectOut:
+    with business_errors():
+        return prospect_out(
+            prospect_editor.update_contact_status(
+                session, actor, prospect_id, body.version, body.status, clock
+            )
+        )
 
 
 @router.patch("/{prospect_id}/tracking")

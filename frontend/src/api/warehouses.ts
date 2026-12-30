@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { appendFilters, type ListSort } from './companies'
-import { apiGet, apiRequest } from './client'
+import { apiGet, apiRequest, SAVE_TIMEOUT_MS } from './client'
 import type { IdentityDoubt } from './emailIdentity'
 import type { FileStatus } from './fileStatus'
-import { refreshAfterWrite } from './refresh'
+import { refreshAfterDeletion, refreshAfterWrite } from './refresh'
 import type { TrackingStatus } from './prospection'
 
 export interface WarehouseContact {
@@ -191,6 +191,9 @@ export interface WarehouseListFilters {
   category?: readonly ('sme' | 'other' | 'unclassified')[]
   status?: readonly FileStatus[]
   department?: readonly string[]
+  region?: readonly string[]
+  city?: readonly string[]
+  postal_code?: readonly string[]
   created_from?: string | null
   created_to?: string | null
 }
@@ -213,6 +216,15 @@ export function useWarehouseWrites() {
   const refresh = () => refreshAfterWrite(client, [['warehouses'], ['prospection', 'filter-options']])
   const upload = (file: File) => { const body = new FormData(); body.append('file', file); return body }
   return {
+    remove: useMutation({
+      mutationFn: ({ id, version }: Pick<Warehouse, 'id' | 'version'>) =>
+        apiRequest<undefined>('DELETE', `/warehouses/${id}?version=${encodeURIComponent(version)}`, { timeoutMs: SAVE_TIMEOUT_MS }),
+      onError: (error) => { console.error('warehouse.delete_failed', error.name) },
+      onSuccess: (_, { id }) => {
+        client.removeQueries({ queryKey: ['warehouses', 'detail', id] })
+        void refreshAfterDeletion(client)
+      },
+    }),
     save: useMutation({ mutationFn: ({ id, data, version }: { id: string | null; data: WarehouseInput; version?: string }) =>
       id ? apiRequest<Warehouse>('PUT', `/warehouses/${id}`, { body: { ...data, version } }) : apiRequest<Warehouse>('POST', '/warehouses', { body: data }), onSuccess: refresh }),
     preview: useMutation({ mutationFn: (file: File) => apiRequest<WarehousePreview>('POST', '/warehouses/import-preview', { body: upload(file) }) }),

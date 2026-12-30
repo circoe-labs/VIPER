@@ -16,13 +16,13 @@ from sqlalchemy.orm import Session
 from app.core.actor import ActorContext
 from app.core.creation_period import created_between
 from app.models import Company, Establishment, Warehouse, WarehouseDraft
-from app.repositories.filter_conditions import department_of
+from app.repositories.filter_conditions import location_conditions
 from app.repositories.list_sort import EntitySort, entity_order_by
 from app.repositories.taxonomies import matches_words
 from app.services import audit
 from app.services.companies import normalize_siret
 from app.services.contact_message_cancellation import stop_warehouse_drafts
-from app.services.errors import ConflictError, InvalidFieldError, NotFoundError
+from app.services.errors import ConflictError, InUseError, InvalidFieldError, NotFoundError
 from app.services.file_status import (
     FileStatus,
     missing_of,
@@ -48,7 +48,7 @@ class WarehouseContact(BaseModel):
 class WarehouseInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=500)
-    prospecting_category: Literal['sme', 'other'] | None = None
+    prospecting_category: Literal["sme", "other"] | None = None
     owner_name: str | None = Field(default=None, max_length=500)
     owner_role: str | None = Field(default=None, max_length=1000)
     owner_email: str | None = Field(default=None, max_length=2000)
@@ -105,14 +105,18 @@ def count_warehouses(session: Session) -> WarehouseCounts:
                 ),
                 0,
             ),
-            func.count().filter(Warehouse.prospecting_category == 'sme'),
-            func.count().filter(Warehouse.prospecting_category == 'other'),
+            func.count().filter(Warehouse.prospecting_category == "sme"),
+            func.count().filter(Warehouse.prospecting_category == "other"),
             func.count().filter(Warehouse.prospecting_category.is_(None)),
         ).select_from(Warehouse)
     ).one()
     return WarehouseCounts(
-        warehouses=warehouses, contacts=contacts, to_contact=to_contact,
-        sme=sme, other=other, unclassified=unclassified,
+        warehouses=warehouses,
+        contacts=contacts,
+        to_contact=to_contact,
+        sme=sme,
+        other=other,
+        unclassified=unclassified,
     )
 
 
@@ -166,13 +170,20 @@ def present_many(session: Session, rows: Sequence[Warehouse]) -> list[WarehouseO
 
 
 def list_warehouses(
-    session: Session, search: str = "", limit: int = 50, offset: int = 0, to_contact: bool = False,
-    categories: Sequence[Literal['sme', 'other', 'unclassified']] = (),
+    session: Session,
+    search: str = "",
+    limit: int = 50,
+    offset: int = 0,
+    to_contact: bool = False,
+    categories: Sequence[Literal["sme", "other", "unclassified"]] = (),
     sort: EntitySort = EntitySort.NAME,
     statuses: Sequence[FileStatus] = (),
     departments: Sequence[str] = (),
     created_from: date | None = None,
     created_to: date | None = None,
+    regions: Sequence[str] = (),
+    cities: Sequence[str] = (),
+    postal_codes: Sequence[str] = (),
 ) -> WarehousePage:
     """Within one filter the values are alternatives (OR); the filters combine with AND."""
     text = func.concat_ws(
@@ -191,7 +202,7 @@ def list_warehouses(
         conditions.append(Warehouse.contacts.contains([{"to_contact": True}]))
     if categories:
         choices: list[ColumnElement[bool]] = [Warehouse.prospecting_category.in_(categories)]
-        if 'unclassified' in categories:
+        if "unclassified" in categories:
             choices.append(Warehouse.prospecting_category.is_(None))
         conditions.append(or_(*choices))
     if statuses:
@@ -199,8 +210,7 @@ def list_warehouses(
         conditions.append(
             or_(*(warehouse_status_condition(status, context) for status in statuses))
         )
-    if departments:
-        conditions.append(department_of(Warehouse.postal_code).in_(departments))
+    conditions += location_conditions(Warehouse, departments, regions, cities, postal_codes)
     conditions.extend(created_between(Warehouse.created_at, created_from, created_to))
     total = session.scalar(select(func.count()).select_from(Warehouse).where(*conditions)) or 0
     rows = session.scalars(
@@ -272,7 +282,7 @@ def save_warehouse(
     previous_category = row.prospecting_category if warehouse_id else None
     previous_roles = _roles(row.contacts) if warehouse_id else {}
     values = data.model_dump()
-    if data.establishment_id is not None and session.get(Establishment, data.establishment_id) is None:
+    if data.establishment_id is not None and not session.get(Establishment, data.establishment_id):
         raise InvalidFieldError("establishment_id", "Unknown building.", "unknown")
     values["siret"] = normalize_siret(
         "siret", data.siret, current=row.siret if warehouse_id else None
@@ -288,3 +298,30 @@ def save_warehouse(
         _stop_changed_mails(session, actor, row, previous_roles, previous_category)
     session.refresh(row)
     return present(session, row)
+
+
+def delete_warehouse(
+    session: Session, actor: ActorContext, warehouse_id: uuid.UUID, expected_version: str
+) -> None:
+    """Drop the listing and its links only. The building, company and people stay.
+
+    The historical mail table has a RESTRICT foreign key. Locking the listing first
+    prevents a concurrent link from escaping this check.
+    """
+    row = get_warehouse(session, warehouse_id, lock=True)
+    if version(row) != expected_version:
+        raise ConflictError("The warehouse changed since it was opened.")
+    check_delete(session, warehouse_id)
+    audit.annotate(session, actor, row)
+    session.delete(row)
+    session.flush()
+
+
+def check_delete(session: Session, warehouse_id: uuid.UUID) -> None:
+    count = session.scalar(
+        select(func.count())
+        .select_from(WarehouseDraft)
+        .where(WarehouseDraft.warehouse_id == warehouse_id)
+    )
+    if count:
+        raise InUseError({"warehouse_drafts": count})

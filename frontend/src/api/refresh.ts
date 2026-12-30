@@ -9,3 +9,12 @@ export async function refreshAfterWrite(queryClient: QueryClient, keys: readonly
   await Promise.all(keys.map((queryKey) => queryClient.cancelQueries({ queryKey })))
   await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
 }
+
+// A deleted record can change linked cards, navigation counters and open search results too.
+export function refreshAfterDeletion(client: QueryClient) {
+  return refreshAfterWrite(client, [
+    ['prospection'], ['prospects'], ['companies'], ['warehouses'], ['contact'], ['home'], ['agenda'],
+    ['sequences'], ['database'], ['explorer'],
+    ['links'], ['search'], ['metrics'], ['missions'], ['settings'], ['history'],
+  ])
+}

@@ -7,6 +7,7 @@ import { Button, IconButton } from '../ui/Button'
 import { Drawer } from '../ui/Dialog'
 import { TextAreaField, TextField } from '../ui/fields'
 import { PlusIcon, TrashIcon } from '../ui/icons'
+import { DeleteWarehouseDialog } from './DeleteWarehouseDialog'
 
 export function warehouseError(error: unknown): string {
   if (error instanceof ApiError) {
@@ -53,6 +54,7 @@ function BuildingPicker({ value, initialCompanyId, initialCompanyName, onChange 
 function WarehouseForm({ warehouse, onClose }: { warehouse: Warehouse | undefined; onClose: () => void }) {
   const [draft, setDraft] = useState<WarehouseInput>(() => warehouse ? { ...warehouse, contacts: warehouse.contacts.map((contact) => ({ ...contact })) } : { ...EMPTY, contacts: [] })
   const [baseline] = useState(warehouse)
+  const [deleting, setDeleting] = useState(false)
   const { save } = useWarehouseWrites()
   const [error, setError] = useState<string | null>(null)
   const change = (field: keyof Omit<WarehouseInput, 'contacts'>, value: string) => { setDraft((current) => ({ ...current, [field]: field === 'name' ? value : value || null })) }
@@ -74,7 +76,17 @@ function WarehouseForm({ warehouse, onClose }: { warehouse: Warehouse | undefine
     <fieldset disabled={save.isPending}>
       <legend>Le site</legend>
       {text('name', 'Nom de l’entrepôt', true)}
-      <label className="field"><span className="field__label">Catégorie de prospection</span><select className="field__control" value={draft.prospecting_category ?? ''} onChange={(event) => setDraft((current) => ({ ...current, prospecting_category: event.target.value === 'sme' ? 'sme' : event.target.value === 'other' ? 'other' : null }))}><option value="">À classer</option><option value="sme">PME/TPE</option><option value="other">Autres</option></select></label>
+      <label className="field">
+        <span className="field__label">Catégorie de prospection</span>
+        <select className="field__control" value={draft.prospecting_category ?? ''} onChange={(event) => {
+          const value = event.target.value
+          setDraft((current) => ({ ...current, prospecting_category: value === 'sme' || value === 'other' ? value : null }))
+        }}>
+          <option value="">À classer</option>
+          <option value="sme">PME/TPE</option>
+          <option value="other">Autres</option>
+        </select>
+      </label>
       <div className="warehouse-form__grid">{text('city', 'Ville')}{text('postal_code', 'Code postal')}</div>
       {text('address', 'Adresse')}{text('siret', 'SIRET')}
     </fieldset>
@@ -97,6 +109,11 @@ function WarehouseForm({ warehouse, onClose }: { warehouse: Warehouse | undefine
     </fieldset>
     <TextAreaField label="Notes" value={draft.notes ?? ''} maxLength={10000} onChange={(event) => { change('notes', event.target.value) }} />
     {error && <p role="alert" className="warehouse-error">{error}</p>}
-    <div className="warehouse-form__actions"><Button onClick={onClose} disabled={save.isPending}>Annuler</Button><Button type="submit" variant="primary" loading={save.isPending}>Enregistrer</Button></div>
+    <div className="warehouse-form__actions">
+      {baseline && <Button variant="ghost" icon={TrashIcon} disabled={save.isPending} onClick={() => { setDeleting(true) }}>Supprimer</Button>}
+      <Button onClick={onClose} disabled={save.isPending}>Annuler</Button>
+      <Button type="submit" variant="primary" loading={save.isPending}>Enregistrer</Button>
+    </div>
+    {baseline && deleting && <DeleteWarehouseDialog warehouse={baseline} onClose={() => { setDeleting(false) }} onDeleted={onClose} />}
   </form>
 }

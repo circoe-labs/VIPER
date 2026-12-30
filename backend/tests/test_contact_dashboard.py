@@ -269,6 +269,7 @@ def test_categories(db_session: Session, planning: dict[str, uuid.UUID]) -> None
         # Replied, « Défaillant », the two ignored, invalid mail and the departed: listed apart.
         C.SET_ASIDE: 6,
         C.CONTACTED: 5,
+        C.TO_CONTACT: 5,  # includes the prospect with no tracking, no cohort and no date
     }
     assert names(db_session, ContactFilters(category=C.EMAIL_ERROR)) == ["Hhh"]
     assert names(db_session, ContactFilters(category=C.FINISHED)) == ["Ddd"]
@@ -726,6 +727,7 @@ def test_the_planning_over_http(client: TestClient, db_session: Session) -> None
         "ignored",
         "set_aside",
         "contacted",
+        "to_contact",
     ]
     s2 = next(cohort for cohort in body["cohorts"] if cohort["code"] == "S2")
     assert (s2["starts_on"], s2["prospects"], s2["to_send"]) == ("2020-01-06", 1, 1)

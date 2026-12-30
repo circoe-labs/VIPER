@@ -23,9 +23,9 @@ La réponse contient tout : le sujet, la règle de la mission (`mission` : consi
 
 Une tâche de recherche attend **un seul élément** (une société, un entrepôt ou un contact) : les autres tâches de l'exécution trouvent les autres, parfois en même temps. Ne propose rien de ce que listent `known_values.already_proposed` ni de ce qui est déjà en base : le dépôt est alors refusé, cherche un autre élément. Rien de nouveau après une vraie recherche : `outcome: "not_found"` avec `notes`. Une fois la tâche rendue, prends la suivante.
 
-### Travail spontané : le « Dépôt »
+### Proposition spontanée via « Dépôt »
 
-Une personne te demande directement, hors de toute mission, d'ajouter ou de compléter une donnée (« ajoute ce contact », « complète cette société ») : ce n'est pas une mission, mais le travail passe par le **même processus**. `viper_open_deposit` ouvre une tâche dans la mission permanente **Dépôt** (visible dans VIPER > Missions) et te la confie en un seul appel : tu reçois la même réponse que `viper_claim_task` (sujet, contrat de sortie, `task_id`, `claim_id`).
+Pour une modification directe demandée hors mission, suis la rubrique **Édition directe** de `readme-viper`. Si la personne souhaite une proposition à relire avant validation, utilise la mission permanente **Dépôt** dans VIPER > Missions. `viper_open_deposit` y ouvre une tâche et te la confie. Tu reçois la même réponse que `viper_claim_task` (sujet, contrat de sortie, `task_id`, `claim_id`).
 
 - `task_type` : `find_prospects` (une nouvelle société, sans sujet), `find_employees` (de nouvelles personnes d'une société : `company_id`), `update_company` (`company_id`), `update_employee` (`prospect_id`), `surveil_signals` (`company_id`).
 - Ajouter une personne dont la société n'existe pas encore : dépose d'abord `find_prospects` pour la société, puis `find_employees` pour la personne.

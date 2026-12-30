@@ -12,7 +12,7 @@ from starlette.datastructures import UploadFile
 
 from app.api.dependencies import CurrentActor, SessionDep
 from app.api.errors import business_errors, refusal
-from app.api.query_types import Department, Many
+from app.api.query_types import Department, LocationName, Many
 from app.api.routes.email_identity import IdentityDoubtOut
 from app.core.actor import ActorType
 from app.models import WarehouseDraft
@@ -34,6 +34,17 @@ from app.services.warehouses import WarehouseCounts, WarehouseInput, WarehouseOu
 router = APIRouter(prefix="/warehouses", tags=["warehouses"])
 # A mail still « being sent » this long after its moment is settled by a person.
 STALE_SENDING = timedelta(minutes=15)
+
+
+@router.delete("/{warehouse_id}", status_code=204)
+def delete_warehouse(
+    warehouse_id: uuid.UUID,
+    version: Annotated[str, Query(min_length=1, max_length=64)],
+    session: SessionDep,
+    actor: CurrentActor,
+) -> None:
+    with business_errors():
+        warehouses.delete_warehouse(session, actor, warehouse_id, version)
 
 
 class WarehouseDraftOut(BaseModel):
@@ -403,10 +414,13 @@ def list_warehouses(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     to_contact: bool = False,
-    category: Many[Literal['sme', 'other', 'unclassified']] = None,
+    category: Many[Literal["sme", "other", "unclassified"]] = None,
     sort: EntitySort = EntitySort.NAME,
-    status: Many[Literal['verified', 'usable', 'incomplete']] = None,
+    status: Many[Literal["verified", "usable", "incomplete"]] = None,
     department: Many[Department] = None,
+    region: Many[LocationName] = None,
+    city: Many[LocationName] = None,
+    postal_code: Many[LocationName] = None,
     created_from: date | None = None,
     created_to: date | None = None,
 ) -> WarehousePage:
@@ -430,6 +444,9 @@ def list_warehouses(
             department or (),
             created_from,
             created_to,
+            regions=region or (),
+            cities=city or (),
+            postal_codes=postal_code or (),
         )
 
 
@@ -478,8 +495,7 @@ async def import_warehouses(
 def list_company_proposals(session: SessionDep) -> list[CompanyProposalOut]:
     """The warehouses without a company that list someone, each with what could be proposed."""
     return [
-        CompanyProposalOut.model_validate(item)
-        for item in warehouse_companies.proposals(session)
+        CompanyProposalOut.model_validate(item) for item in warehouse_companies.proposals(session)
     ]
 
 

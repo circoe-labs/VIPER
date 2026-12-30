@@ -127,6 +127,7 @@ def test_company_has_many_activity_categories_and_categories_are_shared(
 def test_company_deletion_removes_its_establishments_and_category_links(
     db_session: Session,
 ) -> None:
+    initial_categories = count(db_session, ActivityCategory)
     category = ActivityCategory(slug="categorie-test", label="Catégorie test")
     company = add_company(db_session, activity_categories=[category])
     db_session.add(Establishment(company_id=company.id))
@@ -135,7 +136,8 @@ def test_company_deletion_removes_its_establishments_and_category_links(
     db_session.execute(delete(Company).where(Company.id == company.id))
 
     assert count(db_session, Establishment) == 0
-    assert count(db_session, ActivityCategory) == 1
+    assert count(db_session, ActivityCategory) == initial_categories + 1
+    assert db_session.scalar(select(ActivityCategory.id).where(ActivityCategory.id == category.id))
 
 
 def test_company_with_prospects_cannot_be_deleted(db_session: Session) -> None:

@@ -49,9 +49,9 @@ def test_warehouse_drafts_are_read_only_and_require_authentication(
 def test_draft_greetings_include_known_civilities() -> None:
     from app.services.warehouse_draft_text import greeting
 
-    assert greeting('Stéphanie PELAZZA') == 'Bonjour Madame Stéphanie PELAZZA,'
-    assert greeting('COUDRAIS Jean-Paul') == 'Bonjour Monsieur COUDRAIS Jean-Paul,'
-    assert greeting('Josik Morel') == 'Bonjour Monsieur Josik Morel,'
+    assert greeting("Stéphanie PELAZZA") == "Bonjour Madame Stéphanie PELAZZA,"
+    assert greeting("COUDRAIS Jean-Paul") == "Bonjour Monsieur COUDRAIS Jean-Paul,"
+    assert greeting("Josik Morel") == "Bonjour Monsieur Josik Morel,"
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -99,7 +99,8 @@ def test_warehouse_dispatch_never_retries_uncertain_send(
     dispatch_warehouses(session_factory, config, toolbox)  # type: ignore[arg-type]
     dispatch_warehouses(session_factory, config, toolbox)  # type: ignore[arg-type]
     db_session.expire_all()
-    assert db_session.get(WarehouseDraft, draft.id).send_state == ("uncertain" if fail else "sent")
+    stored = db_session.get_one(WarehouseDraft, draft.id)
+    assert stored.send_state == ("uncertain" if fail else "sent")
     assert toolbox.sends == 1
 
 
@@ -135,7 +136,7 @@ def test_preplanned_draft_is_never_sent_without_validation(
     )
     dispatch_warehouses(session_factory, config, Toolbox())  # type: ignore[arg-type]
     db_session.expire_all()
-    assert db_session.get(WarehouseDraft, draft.id).send_state == "planned"
+    assert db_session.get_one(WarehouseDraft, draft.id).send_state == "planned"
 
 
 def workbook() -> bytes:
@@ -330,9 +331,7 @@ def test_list_sort_rejects_unknown_values(client: TestClient) -> None:
     assert client.get("/api/warehouses", params={"sort": "popularity"}).status_code == 422
 
 
-def test_search_covers_name_owner_city_and_address(
-    client: TestClient, db_session: Session
-) -> None:
+def test_search_covers_name_owner_city_and_address(client: TestClient, db_session: Session) -> None:
     db_session.add(
         Warehouse(
             name="Plateforme Xylophone",
@@ -353,14 +352,18 @@ def test_counts_cover_all_sites_and_update_when_contacts_change(client: TestClie
         "warehouses": 0,
         "contacts": 0,
         "to_contact": 0,
-        "sme": 0, "other": 0, "unclassified": 0,
+        "sme": 0,
+        "other": 0,
+        "unclassified": 0,
     }
     upload(client, "import")
     assert client.get("/api/warehouses/counts").json() == {
         "warehouses": 2,
         "contacts": 3,
         "to_contact": 0,
-        "sme": 0, "other": 0, "unclassified": 2,
+        "sme": 0,
+        "other": 0,
+        "unclassified": 2,
     }
     site = client.get("/api/warehouses?limit=1").json()["items"][0]
     site["contacts"].append({"full_name": "Nouveau contact", "to_contact": True})
@@ -369,7 +372,9 @@ def test_counts_cover_all_sites_and_update_when_contacts_change(client: TestClie
         "warehouses": 2,
         "contacts": 4,
         "to_contact": 1,
-        "sme": 0, "other": 0, "unclassified": 2,
+        "sme": 0,
+        "other": 0,
+        "unclassified": 2,
     }
     filtered = client.get("/api/warehouses?to_contact=true").json()
     assert filtered["total"] == 1
@@ -380,23 +385,23 @@ def test_counts_cover_all_sites_and_update_when_contacts_change(client: TestClie
 def test_other_and_unclassified_drafts_have_specific_openings_without_dihnamo() -> None:
     from app.services.warehouse_draft_text import draft_text
 
-    for category in ('other', None):
-        body = draft_text('Anne Test', 'Site', 'Responsable logistique', category)
-        assert 'logistique' in body
-        assert 'DIHNAMO' not in body
-        assert '\n\n\n' not in body
-    commercial = draft_text('Anne Test', 'Site', 'Directrice commerciale', 'other')
-    assert 'suivi des clients' in commercial
+    for category in ("other", None):
+        body = draft_text("Anne Test", "Site", "Responsable logistique", category)
+        assert "logistique" in body
+        assert "DIHNAMO" not in body
+        assert "\n\n\n" not in body
+    commercial = draft_text("Anne Test", "Site", "Directrice commerciale", "other")
+    assert "suivi des clients" in commercial
 
 
 def test_draft_uses_company_name_without_site_location() -> None:
     from app.services.warehouse_draft_text import draft_text
 
-    label = 'Entreposage Havrais – Allée de la Plaine'
-    body = draft_text('Anne Test', label, 'Coordinatrice logistique', 'sme')
-    assert 'Entreposage Havrais' in body
-    assert 'Allée de la Plaine' not in body
-    assert 'Coordinatrice logistique' in body
+    label = "Entreposage Havrais \N{EN DASH} Allée de la Plaine"
+    body = draft_text("Anne Test", label, "Coordinatrice logistique", "sme")
+    assert "Entreposage Havrais" in body
+    assert "Allée de la Plaine" not in body
+    assert "Coordinatrice logistique" in body
 
 
 @pytest.mark.parametrize(

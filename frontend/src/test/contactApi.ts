@@ -1,4 +1,4 @@
-import type { Unsent } from '../api/unsent'
+import type { Journal } from '../api/contactHistory'
 import { vi } from 'vitest'
 
 import type {
@@ -135,8 +135,7 @@ interface ContactStubOptions {
   overview?: ContactOverview
   dashboard?: ContactDashboard | 'error'
   scheduling?: Scheduling
-  // « Envois à reprendre » (`GET /api/contact/unsent`); nothing by default.
-  unsent?: Unsent
+  journal?: Journal
   rows?: ContactRow[]
   // Prospect details (left panel), by id.
   details?: Prospect[]
@@ -195,6 +194,7 @@ export function stubContactApi(options: ContactStubOptions = {}) {
     Object.entries(options.messages ?? {}).map(([id, steps]) => [id, structuredClone(steps)]),
   )
   const requests: RecordedRequest[] = []
+  const prepared = new Set<string>()
   // The versions kept per `<prospect id>:<step>` (newest first): every text a write leaves, as the server does.
   const versions = new Map<string, MessageVersion[]>(Object.entries(options.versions ?? {}).map(([key, list]) => [key, [...list]]))
   function keepVersion(id: string, step: MessageStep, saved: Message, source: MessageVersion['source'], extra: Partial<MessageVersion> = {}) {
@@ -217,6 +217,7 @@ export function stubContactApi(options: ContactStubOptions = {}) {
       do_not_contact: doNotContact,
       closed: doNotContact || ['response_received', 'appointment_obtained', 'ignored'].includes(state ?? ''),
       ...options.sequences?.[id],
+      ...(prepared.has(id) ? { sequence_id: 'new-sequence', next_step: 'contact', closed: false } : {}),
     }
   }
 
@@ -467,14 +468,15 @@ export function stubContactApi(options: ContactStubOptions = {}) {
       if (options.dashboard === 'error') return json(500, { detail: 'boom' })
       return json(200, options.dashboard ?? contactDashboard())
     }
-    if (url.pathname === '/api/contact/unsent') {
+    const preparation = /^\/api\/contact\/([^/]+)\/prepare$/.exec(url.pathname)
+    if (method === 'POST' && preparation?.[1]) {
       requests.push({ method, path: url.pathname, search: url.search, body })
-      return json(200, options.unsent ?? { items: [], unverified_drafts: 0 })
+      prepared.add(preparation[1])
+      return new Response(null, { status: 204 })
     }
-    if (method === 'POST' && url.pathname.startsWith('/api/contact/unsent/')) {
+    if (url.pathname === '/api/contact/sent') {
       requests.push({ method, path: url.pathname, search: url.search, body })
-      const items = (body as { items?: { sent_check_confirmed: boolean }[] }).items ?? []
-      return json(200, { done: items.length, refused: [], remote_draft_failures: 0 })
+      return json(200, options.journal ?? { items: [], total: 0, periods: [] })
     }
     if (url.pathname === '/api/contact/scheduling') {
       requests.push({ method, path: url.pathname, search: url.search, body })

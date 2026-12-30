@@ -2,7 +2,7 @@ import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
 import type { ContactRow } from '../api/contact'
-import { StateBadge } from '../prospection/ContactBadges'
+import { ContactStatusBadge, StateBadge } from '../prospection/ContactBadges'
 import { IdentityBadge } from '../identity/IdentityDoubt'
 import { LifecycleBadge } from '../lifecycle/LifecycleBadge'
 import { useLifecycleMenu } from '../lifecycle/useLifecycleMenu'
@@ -13,16 +13,12 @@ import { Menu } from '../ui/Menu'
 import type { Point } from '../ui/floating'
 import { ContactDetails } from './ContactDetails'
 import { FROM_LIST } from './criteria'
-import { stepLabel } from './labels'
 import { SendBadge, SendLines } from './SendStatus'
 
 interface ContactListProps {
   rows: ContactRow[]
   openHref: (id: string) => string
-  today: string
   returnedFrom: string | null
-  // A planning list (to contact, follow-ups, overdue): the date column is the planned send, not the last one.
-  planning?: boolean
   label?: string
 }
 
@@ -38,7 +34,7 @@ function moveFocus(event: KeyboardEvent<HTMLUListElement>) {
 
 const DAY = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Paris' })
 
-function ContactLine({ row, href, planning }: { row: ContactRow; href: string; planning: boolean }) {
+function ContactLine({ row, href }: { row: ContactRow; href: string }) {
   const [expanded, setExpanded] = useState(false)
   const [menu, setMenu] = useState<Point | null>(null)
   const navigate = useNavigate()
@@ -46,10 +42,7 @@ function ContactLine({ row, href, planning }: { row: ContactRow; href: string; p
   const name = personName(row) || 'Nom non renseigné'
   const initials = [row.first_name, row.last_name].map((part) => part?.trim()[0] ?? '').join('').toUpperCase() || '?'
   const lastEmail = row.last_email_sent_at
-  const send = row.send ?? null
-  // A scheduled mail replaces the theoretical due date: never « à préparer », never late.
-  const scheduled = send !== null && (send.state === 'scheduled' || send.state === 'unconfirmed')
-  const planned = planning && !scheduled ? row.planned_contact_at : null
+  const scheduled = row.send?.state === 'scheduled' ? row.send : null
   const job = row.exact_job_title ?? row.role_label
   return (
     <li className="contacts-line">
@@ -61,27 +54,24 @@ function ContactLine({ row, href, planning }: { row: ContactRow; href: string; p
           <span title={[job, row.company_name].filter(Boolean).join(' · ')}>{[job, row.company_name].filter(Boolean).join(' · ') || 'Informations à compléter'}</span>
         </div>
         <div className="contacts-line__stage">
-          {row.block && row.block !== 'prospect_do_not_contact' ? <LifecycleBadge block={row.block} /> : row.tracking_status !== 'neutral' ? <StateBadge status={row.tracking_status} /> : send ? <SendBadge send={send} /> : (
-            <span className={`contacts-stage${row.due && row.next_step ? ' contacts-stage--due' : ''}`}>
-              {row.due && row.next_step ? `À préparer : ${row.next_step === 'contact' ? 'Contact' : `Relance ${stepLabel(row.next_step)}`}` : 'Contacté'}
-            </span>
+          {row.block ? <LifecycleBadge block={row.block} /> : (
+            <>
+              <ContactStatusBadge status={row.contact_status ?? (lastEmail ? 'contacted' : 'to_contact')} />
+              <StateBadge status={row.tracking_status} />
+            </>
           )}
         </div>
         <span className="contacts-line__channel" title="E-mail enregistré"><MailIcon size={18} /><span className="visually-hidden">E-mail</span></span>
         <div className="contacts-line__last">
-          {planned && <>
-            <span>{row.next_step ? `Échéance ${row.next_step === 'contact' ? 'Contact' : `Relance ${stepLabel(row.next_step)}`}` : 'Échéance'}</span>
-            <time dateTime={planned}>{DAY.format(new Date(planned))}</time>
-          </>}
-          {!planned && !send && <span>Dernier e-mail envoyé</span>}
-          {lastEmail ? <time className={planned || send ? 'contacts-line__earlier' : undefined} dateTime={lastEmail}>{planned || send ? 'Dernier envoi : ' : ''}{DAY.format(new Date(lastEmail))}</time> : !planned && !send && <span>Date non renseignée</span>}
+          <span>Dernier e-mail envoyé</span>
+          {lastEmail ? <time dateTime={lastEmail}>{DAY.format(new Date(lastEmail))}</time> : <span>Aucun envoi enregistré</span>}
         </div>
         <IconButton icon={MoreIcon} size="sm" label={`Actions de ${name}`} className="contacts-line__options" aria-haspopup="menu" onClick={(event) => {
           const box = event.currentTarget.getBoundingClientRect()
           setMenu({ x: box.right, y: box.bottom })
         }} />
         {/* The effective schedule takes a line of its own, as wide as the row. */}
-        {send && <div className="contacts-line__send"><SendLines send={send} /></div>}
+        {scheduled && <div className="contacts-line__send"><SendBadge send={scheduled} /> <SendLines send={scheduled} /></div>}
         {row.identity_doubt && <div className="contacts-line__send"><IdentityBadge doubt={row.identity_doubt} /></div>}
       </div>
       {lifecycle.dialog}
@@ -97,12 +87,12 @@ function ContactLine({ row, href, planning }: { row: ContactRow; href: string; p
   )
 }
 
-export function ContactList({ rows, openHref, returnedFrom, planning = false, label = 'Prospects contactés' }: ContactListProps) {
+export function ContactList({ rows, openHref, returnedFrom, label = 'Prospects contactés' }: ContactListProps) {
   const ref = useRef<HTMLUListElement>(null)
   useEffect(() => {
     if (returnedFrom) ref.current?.querySelector<HTMLAnchorElement>(`[data-prospect="${CSS.escape(returnedFrom)}"]`)?.focus()
   }, [returnedFrom])
   return <ul ref={ref} className="contacts-list" aria-label={label} onKeyDown={moveFocus}>
-    {rows.map((row) => <ContactLine key={row.id} row={row} href={openHref(row.id)} planning={planning} />)}
+    {rows.map((row) => <ContactLine key={row.id} row={row} href={openHref(row.id)} />)}
   </ul>
 }

@@ -41,6 +41,7 @@ from app.models.oauth import (
 )
 from app.models.users import User
 from app.services import agent_capabilities, mcp_tokens
+from app.services.errors import ForbiddenError
 
 REQUEST_TTL = timedelta(minutes=10)
 CODE_TTL = timedelta(minutes=5)
@@ -258,12 +259,28 @@ def describe(
 
 
 def approve(
-    session: Session, request_id: uuid.UUID, user: User, now: datetime | None = None
+    session: Session,
+    request_id: uuid.UUID,
+    user: User,
+    now: datetime | None = None,
+    *,
+    write_records: bool = False,
+    delete_records: bool = False,
 ) -> str:
     """Mint the connector's agent token and a one-time code; answer the redirect URL."""
     moment = _now(now)
     request = _pending(session, request_id, moment, lock=True)
     client = session.get_one(OAuthClient, request.client_pk)
+    capabilities = agent_capabilities.defaults(AgentMode.INTERACTIVE)
+    allowed = agent_capabilities.role_capabilities(user)
+    for selected, capability in (
+        (write_records, agent_capabilities.RECORDS_WRITE),
+        (delete_records, agent_capabilities.RECORDS_DELETE),
+    ):
+        if selected:
+            if capability not in allowed:
+                raise ForbiddenError("Your role may not grant direct record changes.")
+            capabilities.append(capability)
     _, record = mcp_tokens.mint(
         session,
         label=f"{client.client_name} (OAuth)"[:100],
@@ -273,6 +290,7 @@ def approve(
         # capabilities are bounded by that person's role (`agent_capabilities`).
         provider=agent_capabilities.provider_for_client(client.client_name),
         mode=AgentMode.INTERACTIVE,
+        capabilities=capabilities,
     )
     code = secrets.token_urlsafe(32)
     request.status = "approved"

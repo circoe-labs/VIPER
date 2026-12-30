@@ -16,13 +16,15 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import httpx2
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.business_time import business_day, start_of_day
 from app.models import Appointment, Company, ContactTracking, Email, Prospect, User
 from app.models.enums import AppointmentSource, AppointmentStatus
 
@@ -47,9 +49,48 @@ class CalendlyError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class SyncReport:
+    read: int = 0
     created: int = 0
     updated: int = 0
     cancelled: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class BookingChoice:
+    name: str
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
+class BookingReport:
+    status: Literal["missing", "invalid", "inactive", "unmatched", "empty", "available"]
+    choices: list[BookingChoice]
+    count: int = 0
+    first: datetime | None = None
+    unavailable: int = 0
+    reasons: tuple[str, ...] = ()
+
+
+def _booking_url(value: Any) -> str | None:
+    """Compare public scheduling pages only. Neither this input nor its query is fetched."""
+    if not isinstance(value, str):
+        return None
+    try:
+        url = urlsplit(value.strip())
+    except ValueError:
+        return None
+    path = url.path.rstrip("/")
+    if (
+        url.scheme != "https"
+        or url.netloc.lower() not in {"calendly.com", "www.calendly.com"}
+        or not re.fullmatch(r"/[\w-]+(?:/[\w-]+)+", path)
+    ):
+        return None
+    return f"https://calendly.com{path}"
+
+
+def _bad_reply() -> CalendlyError:
+    return CalendlyError("calendly_invalid_response", "Unreadable Calendly response.")
 
 
 class CalendlyClient:
@@ -66,7 +107,9 @@ class CalendlyClient:
         self._transport = transport
         self._trust_env = trust_env
 
-    def _get(self, client: httpx2.Client, url: str, params: dict[str, Any] | None = None) -> Any:
+    def _get(
+        self, client: httpx2.Client, url: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         try:
             response = client.get(
                 url, params=params, headers={"Authorization": f"Bearer {self._token}"}
@@ -86,9 +129,12 @@ class CalendlyClient:
                 "calendly_unreachable", f"Calendly answered {response.status_code}."
             )
         try:
-            return response.json()
+            payload = response.json()
         except ValueError:
-            raise CalendlyError("calendly_unreachable", "Calendly answered unreadably.") from None
+            raise _bad_reply() from None
+        if not isinstance(payload, dict):
+            raise _bad_reply()
+        return payload
 
     def _http(self) -> httpx2.Client:
         return httpx2.Client(
@@ -103,51 +149,142 @@ class CalendlyClient:
             payload = self._get(client, f"{self._base_url}/users/me")
         resource = payload.get("resource") if isinstance(payload, dict) else None
         if not isinstance(resource, dict):
-            raise CalendlyError("calendly_unreachable", "Calendly answered unreadably.")
+            raise _bad_reply()
         return resource
+
+    def _collection(
+        self, client: httpx2.Client, path: str, params: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        while True:
+            payload = self._get(client, f"{self._base_url}/{path}", params)
+            page = payload.get("collection")
+            pagination = payload.get("pagination") or {}
+            if (
+                not isinstance(page, list)
+                or not all(isinstance(item, dict) for item in page)
+                or not isinstance(pagination, dict)
+            ):
+                raise _bad_reply()
+            items.extend(page)
+            token = pagination.get("next_page_token")
+            if not token:
+                return items
+            if not isinstance(token, str) or token in seen:
+                raise _bad_reply()
+            seen.add(token)
+            params = {**params, "page_token": token}
+
+    def _scoped(
+        self, client: httpx2.Client, me: dict[str, Any], path: str, params: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        # Organization owners can see team events. Members can always try their own.
+        if org := me.get("current_organization"):
+            try:
+                return self._collection(client, path, {**params, "organization": org})
+            except CalendlyError as error:
+                if error.code != "calendly_unauthorized" or not me.get("uri"):
+                    raise
+        if not me.get("uri"):
+            raise _bad_reply()
+        return self._collection(client, path, {**params, "user": me["uri"]})
+
+    def booking_week(self, link: str, day: date) -> BookingReport:
+        """Check seven Paris dates through the authenticated API, without making a booking."""
+        now = datetime.now(UTC)
+        if day < business_day(now) or day > date.max - timedelta(days=7):
+            raise CalendlyError("calendly_invalid_date", "Choose today or a future date.")
+        start = max(start_of_day(day).astimezone(UTC), now + timedelta(minutes=1))
+        end = start_of_day(day + timedelta(days=7)).astimezone(UTC)
+        target = _booking_url(link)
+        me = self.me()
+        with self._http() as client:
+            types = self._scoped(client, me, "event_types", {"count": PAGE_SIZE})
+            choices: list[BookingChoice] = []
+            inactive = False
+            matched = None
+            for item in types:
+                url = _booking_url(item.get("scheduling_url"))
+                uri = str(item.get("uri"))
+                if not url or not re.fullmatch(
+                    re.escape(self._base_url) + r"/event_types/[\w-]+", uri
+                ):
+                    continue
+                if item.get("active") is not True:
+                    if url == target:
+                        inactive = True
+                    continue
+                choices.append(BookingChoice(name=_clip(item.get("name"), 300) or url, url=url))
+                if url == target:
+                    matched = uri
+            if not target:
+                return BookingReport("invalid" if link.strip() else "missing", choices)
+            if not matched:
+                return BookingReport("inactive" if inactive else "unmatched", choices)
+            params = {
+                "event_type": matched,
+                "start_time": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "end_time": end.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }
+            path = "event_type_available_times"
+            try:
+                times = self._collection(client, path, {**params, "include_unavailable": "true"})
+            except CalendlyError as error:
+                if error.code != "calendly_unauthorized":
+                    raise
+                # Calendly limits availability diagnostics to the owner.
+                times = self._collection(client, path, params)
+        available: set[datetime] = set()
+        unavailable = 0
+        reasons: set[str] = set()
+        for slot in times:
+            moment = _moment(slot.get("start_time"))
+            if not moment or slot.get("status") not in {"available", "unavailable"}:
+                raise _bad_reply()
+            if not start <= moment < end:
+                continue
+            if slot["status"] == "available" and slot.get("invitees_remaining") != 0:
+                available.add(moment)
+            else:
+                unavailable += 1
+                for reason in slot.get("unavailability_reasons") or []:
+                    if isinstance(reason, dict) and reason.get("code") in (
+                        "CALENDAR",
+                        "DAYMAX",
+                        "HOLIDAY",
+                    ):
+                        reasons.add(reason["code"])
+        return BookingReport(
+            "available" if available else "empty",
+            choices,
+            len(available),
+            min(available, default=None),
+            unavailable,
+            tuple(sorted(reasons)),
+        )
 
     def events_with_invitees(
         self, start: datetime, end: datetime
     ) -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
         """Every event starting in the window, each with its invitees (active and cancelled)."""
-        with self._http() as client:
-            me = self._get(client, f"{self._base_url}/users/me").get("resource", {})
-            scope = {"organization": me.get("current_organization")}
-            try:
-                events = self._events(client, scope, start, end)
-            except CalendlyError as error:
-                if error.code != "calendly_unauthorized" or not me.get("uri"):
-                    raise
-                # Not an owner/admin: the token's own calendar only.
-                events = self._events(client, {"user": me["uri"]}, start, end)
-            return [(event, self._invitees(client, event)) for event in events]
-
-    def _events(
-        self, client: httpx2.Client, scope: dict[str, Any], start: datetime, end: datetime
-    ) -> list[dict[str, Any]]:
+        me = self.me()
         params: dict[str, Any] = {
-            **scope,
             "min_start_time": start.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.000000Z"),
             "max_start_time": end.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.000000Z"),
             "count": PAGE_SIZE,
             "sort": "start_time:asc",
         }
-        collected: list[dict[str, Any]] = []
-        while True:
-            payload = self._get(client, f"{self._base_url}/scheduled_events", params)
-            collected.extend(payload.get("collection", []))
-            token = (payload.get("pagination") or {}).get("next_page_token")
-            if not token:
-                return collected
-            params = {**params, "page_token": token}
+        with self._http() as client:
+            events = self._scoped(client, me, "scheduled_events", params)
+            return [(event, self._invitees(client, event)) for event in events]
 
     def _invitees(self, client: httpx2.Client, event: dict[str, Any]) -> list[dict[str, Any]]:
         uri = str(event.get("uri", ""))
-        if not uri.startswith(self._base_url):
-            return []
-        payload = self._get(client, f"{uri}/invitees", {"count": PAGE_SIZE})
-        invitees = payload.get("collection", [])
-        return invitees if isinstance(invitees, list) else []
+        if not re.fullmatch(re.escape(self._base_url) + r"/scheduled_events/[\w-]+", uri):
+            raise _bad_reply()
+        path = uri.removeprefix(self._base_url + "/")
+        return self._collection(client, f"{path}/invitees", {"count": PAGE_SIZE})
 
 
 def _moment(value: Any) -> datetime | None:
@@ -255,8 +392,9 @@ def sync_appointments(
                 setattr(row, name, value)
             updated += 1
     session.flush()
-    logger.info("calendly.sync created=%s updated=%s cancelled=%s", created, updated, cancelled)
-    return SyncReport(created=created, updated=updated, cancelled=cancelled)
+    report = SyncReport(read=len(fetched), created=created, updated=updated, cancelled=cancelled)
+    logger.info("calendly.sync %s", report)
+    return report
 
 
 def list_appointments(

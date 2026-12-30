@@ -84,7 +84,7 @@ describe('AI drafting: the request', () => {
     expect(generationConfirmation('contact', null)).toBeNull()
     expect(generationConfirmation('contact', message('contact', 'draft'))).toBeNull()
     const validated = generationConfirmation('r1', message('r1', 'validated'))
-    expect(validated?.title).toBe('Régénérer le message R1 ?')
+    expect(validated?.title).toBe('Régénérer le message Relance manuelle ?')
     expect(validated?.lines.join(' ')).toMatch(/repassera en Brouillon.*reste dans les versions.*reste un Brouillon/)
   })
 })

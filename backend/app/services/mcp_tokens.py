@@ -109,6 +109,12 @@ def create_for(
     beyond = [capability for capability in chosen if capability not in allowed]
     if beyond:
         raise ForbiddenError(f"Your role may not grant: {', '.join(beyond)}.")
+    if agent_capabilities.DIRECT_RECORDS.intersection(chosen) and (
+        mode != AgentMode.INTERACTIVE or agent_capabilities.RECORDS_READ not in chosen
+    ):
+        raise InvalidFieldError(
+            "capabilities", "Direct changes require an interactive reader.", "incompatible"
+        )
     return mint(
         session,
         label=name,

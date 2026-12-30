@@ -56,7 +56,13 @@ from app.models.enums import (
     VerificationStatus,
 )
 from app.models.imports import ImportBatch, ImportRowMetadata
-from app.repositories.filter_conditions import NONE, any_ref, company_conditions, department_of
+from app.repositories.filter_conditions import (
+    NONE,
+    REGIONS,
+    any_ref,
+    company_conditions,
+    department_of,
+)
 from app.repositories.taxonomies import label_key
 from app.services import eligibility, email_identity
 from app.services.contact_sequences import (
@@ -65,6 +71,12 @@ from app.services.contact_sequences import (
     next_due_at_sql,
     next_rank_sql,
     sent_count_sql,
+)
+from app.services.contact_status import (
+    ContactStatus,
+    contact_status_sql,
+    contacted_sql,
+    to_contact_sql,
 )
 from app.services.prospection.segments import (
     EmailState,
@@ -135,6 +147,11 @@ class ProspectFilters:
     commercial_segments: tuple[uuid.UUID | Literal["none"], ...] = ()
     activity_categories: tuple[uuid.UUID | Literal["none"], ...] = ()
     departments: tuple[str, ...] = ()
+    regions: tuple[str, ...] = ()
+    cities: tuple[str, ...] = ()
+    job_titles: tuple[str, ...] = ()
+    postal_codes: tuple[str, ...] = ()
+    contact_statuses: tuple[ContactStatus, ...] = ()
     reachable: bool = False
     # Internal callers (Home, exports) count everyone; the API hides the ignored unless asked.
     include_ignored: bool = True
@@ -184,6 +201,7 @@ class ProspectRow:
     email_state: EmailState
     primary_phone: str | None
     primary_phone_type: PhoneType | None
+    contact_status: ContactStatus
     tracking_status: ContactTrackingStatus | None
     # The current cohort (`S39`, `S0`); None: not validated.
     cohort_code: str | None
@@ -306,8 +324,26 @@ def filter_conditions(filters: ProspectFilters) -> list[ColumnElement[bool]]:
         segments=filters.commercial_segments,
         categories=filters.activity_categories,
         departments=filters.departments,
+        regions=filters.regions,
+        cities=filters.cities,
+        postal_codes=filters.postal_codes,
         services=filters.services,
     )
+    if filters.job_titles:
+        conditions.append(
+            label_key(Prospect.exact_job_title).in_(
+                [func.label_key(job) for job in filters.job_titles]
+            )
+        )
+    if filters.contact_statuses:
+        conditions.append(
+            or_(
+                *(
+                    to_contact_sql() if status == "to_contact" else contacted_sql()
+                    for status in filters.contact_statuses
+                )
+            )
+        )
     if filters.send_stages:
         from app.services.prospection.dashboard import sent_stage
 
@@ -364,6 +400,12 @@ class FilterOptions:
     companies: list[CompanyOption]
     company_departments: list[str]
     warehouse_departments: list[str]
+    regions: list[str]
+    job_titles: list[str]
+    company_cities: list[str]
+    warehouse_cities: list[str]
+    company_postal_codes: list[str]
+    warehouse_postal_codes: list[str]
 
 
 def filter_options(session: Session) -> FilterOptions:
@@ -378,14 +420,24 @@ def filter_options(session: Session) -> FilterOptions:
         found = session.scalars(select(code).where(code.is_not(None)).distinct()).all()
         return sorted(value for value in found if value is not None)
 
+    def values(column: SQLColumnExpression[str | None]) -> list[str]:
+        value = func.btrim(column)
+        return list(session.scalars(select(value).where(value != "").distinct().order_by(value)))
+
     return FilterOptions(
         companies=[CompanyOption(id=id_, label=name) for id_, name in companies],
         company_departments=departments(Establishment.postal_code),
         warehouse_departments=departments(Warehouse.postal_code),
+        regions=list(REGIONS),
+        job_titles=values(Prospect.exact_job_title),
+        company_cities=values(Establishment.city),
+        warehouse_cities=values(Warehouse.city),
+        company_postal_codes=values(Establishment.postal_code),
+        warehouse_postal_codes=values(Warehouse.postal_code),
     )
 
 
-def _order_by(sort: ProspectSort) -> list[SQLColumnExpression[Any]]:
+def list_order(sort: ProspectSort) -> list[SQLColumnExpression[Any]]:
     keys: list[ColumnElement[Any]]
     person: list[ColumnElement[Any]] = [
         label_key(Prospect.last_name).nulls_last(),
@@ -436,14 +488,23 @@ def identity_aware(session: Session, context: SegmentContext) -> SegmentContext:
 
 
 def count_segments(
-    session: Session, filters: ProspectFilters, context: SegmentContext
+    session: Session,
+    filters: ProspectFilters,
+    context: SegmentContext,
+    *,
+    include_reviews: bool = True,
 ) -> SegmentCounts:
-    """Every segment's size under `filters`, in one aggregate query."""
-    context = identity_aware(session, context)
+    """Every segment's size under `filters`, in one aggregate query.
+
+    Only the review queues use verified address identity. Home consumes the segment
+    counts alone and need not assess every mailbox or compute the review aggregates.
+    """
+    if include_reviews:
+        context = identity_aware(session, context)
     statement = join_segment_sources(
         select(
             *segment_counts(context, hide_ignored=not filters.include_ignored),
-            *review_counts(context),
+            *(review_counts(context) if include_reviews else ()),
         )
     ).where(*filter_conditions(filters))
     with whole_base_plan(session):
@@ -453,6 +514,7 @@ def count_segments(
         reviews={
             review: ReviewCount(total=row[review.value], week=row[f"{review.value}_week"])
             for review in Review
+            if include_reviews
         },
         today=context.today,
         stale_threshold_days=context.stale_days,
@@ -547,6 +609,7 @@ def _page_statement(context: SegmentContext) -> Select[Any]:
                 next_due_at_sql(),
                 email_error_sql(),
                 eligibility.block_sql(),
+                contact_status_sql(),
             )
         )
         .outerjoin(Role, Role.id == Prospect.role_id)
@@ -565,6 +628,21 @@ def iso_week(moment: datetime | None) -> str | None:
     return f"{year}-W{week:02d}"
 
 
+def list_conditions(
+    filters: ProspectFilters,
+    context: SegmentContext,
+    segment: Segment,
+    review: Sequence[Review],
+) -> list[ColumnElement[bool]]:
+    where = [*filter_conditions(filters), predicate(segment, context)]
+    if review:
+        # Several statuses = any of them; the ignored show when asked for (status or switch).
+        where.append(or_(*(review_predicate(item, context) for item in review)))
+    elif not filters.include_ignored and segment is not Segment.DO_NOT_CONTACT:
+        where.append(~set_aside())
+    return where
+
+
 def list_prospects(
     session: Session,
     filters: ProspectFilters,
@@ -580,13 +658,8 @@ def list_prospects(
     context = identity_aware(session, context)
     limit = max(1, min(limit, LIST_MAX_LIMIT))
     offset = max(0, offset)
-    where = [*filter_conditions(filters), predicate(segment, context)]
-    if review:
-        # Several statuses = any of them; the ignored show when asked for (status or switch).
-        where.append(or_(*(review_predicate(item, context) for item in review)))
-    elif not filters.include_ignored and segment is not Segment.DO_NOT_CONTACT:
-        where.append(~set_aside())
-    page = _page_statement(context).where(*where).order_by(*_order_by(sort))
+    where = list_conditions(filters, context, segment, review)
+    page = _page_statement(context).where(*where).order_by(*list_order(sort))
     count = join_segment_sources(select(func.count())).where(*where)
     with whole_base_plan(session):
         rows = session.execute(page.limit(limit).offset(offset)).tuples().all()
@@ -613,6 +686,7 @@ def list_prospects(
         next_due,
         email_error,
         block,
+        contact_status,
     ) in rows:
         items.append(
             ProspectRow(
@@ -633,6 +707,7 @@ def list_prospects(
                 email_state=EmailState(email_kind),
                 primary_phone=phone,
                 primary_phone_type=phone_type,
+                contact_status=contact_status,
                 tracking_status=tracking.status if tracking else None,
                 cohort_code=cohort_code,
                 sent_count=sent_count,

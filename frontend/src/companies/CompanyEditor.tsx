@@ -1,6 +1,8 @@
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
 import { COMPANY_KIND_LABELS, COMPANY_KINDS, type Company, type CompanyKind, useCompany, useCompanyMutations } from '../api/companies'
+import { useTaxonomyValues } from '../api/settings'
+import { nafSuggestions } from './nafSuggestions'
 import { HistoryTimeline } from '../history/HistoryTimeline'
 import { LifecycleSummary } from '../lifecycle/LifecycleSummary'
 import { useLifecycleMenu } from '../lifecycle/useLifecycleMenu'
@@ -355,6 +357,7 @@ type TextName =
   | 'siren'
   | 'website_url'
   | 'email_domain'
+  | 'naf_code'
   | 'size_label'
   | 'project_done_with_circoe'
   | 'project_type'
@@ -375,6 +378,8 @@ interface CompanyFieldsProps {
 
 function CompanyFields({ draft, company, errors, warnings, fieldId, nameRef, onChange, onBlur, onOpenCompany }: CompanyFieldsProps) {
   const suggestion = suggestedEmailDomain(draft)
+  const categories = useTaxonomyValues('activity-categories')
+  const suggested = nafSuggestions(draft.naf_code, categories.data ?? [], draft.activity_category_ids)
 
   function text(field: TextName, label: string, extra: { hint?: ReactNode; required?: boolean; inputMode?: 'numeric' } = {}) {
     return (
@@ -468,6 +473,15 @@ function CompanyFields({ draft, company, errors, warnings, fieldId, nameRef, onC
               onChange({ commercial_segment_id: id })
             }}
           />
+          <div className="company-editor__stack">
+            {text('naf_code', 'Code NAF / APE', { hint: 'Ex. 52.29B. Confirmez les activités suggérées.' })}
+            {suggested.map((category) => (
+              <Button key={category.id} icon={CheckCircleIcon} size="sm" variant="ghost"
+                onClick={() => { onChange({ activity_category_ids: [...draft.activity_category_ids, category.id] }) }}>
+                Ajouter « {category.label} »
+              </Button>
+            ))}
+          </div>
           <TaxonomyMultiSelect
             kind="activity-categories"
             label="Catégories d’activité"

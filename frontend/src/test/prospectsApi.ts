@@ -511,6 +511,12 @@ export function stubProspectsApi(options: ProspectsStubOptions = {}) {
       store.set(current.id, updated)
       return reply(200, updated)
     }
+    if (method === 'PATCH' && action === 'contact-status') {
+      const patch = body as { status: NonNullable<Prospect['contact_status']> }
+      const updated: Prospect = { ...current, version: `${current.version}+`, contact_status: patch.status }
+      store.set(current.id, updated)
+      return reply(200, updated)
+    }
     if (method === 'PATCH' && action === 'tracking') {
       // The state only; the Contact rules themselves are tested in the backend.
       const patch = body as TrackingPatch

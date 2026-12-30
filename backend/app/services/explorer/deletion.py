@@ -15,8 +15,10 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from app.db.base import Base
-from app.models import Prospect
+from app.models import Establishment, Prospect
 from app.models.enums import ContactabilityStatus
+from app.services import deletion
+from app.services.errors import BusinessRuleError
 from app.services.explorer.metadata import TableInfo
 from app.services.explorer.policy import ExposurePolicy
 from app.services.explorer.writes import DO_NOT_CONTACT_DELETE
@@ -130,6 +132,17 @@ def _restrict_message(parent: sa.Table, child: sa.Table, count: int, exposed: bo
 
 
 def _domain_blockers(session: Session, table: sa.Table, rows: sa.Select[Any]) -> list[str]:
+    try:
+        if table.name == Establishment.__tablename__:
+            deletion.check_warehouses(
+                session, session.scalars(rows.with_only_columns(table.c.id)).all()
+            )
+        if table.name == Prospect.__tablename__:
+            deletion.check_mail_history(
+                session, session.scalars(rows.with_only_columns(table.c.id)).all()
+            )
+    except BusinessRuleError as error:
+        return [str(error)]
     if table.name != Prospect.__tablename__:
         return []
     blocked = rows.subquery()

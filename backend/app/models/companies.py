@@ -43,6 +43,7 @@ class Company(UUIDPrimaryKeyMixin, OrganizationOwnedMixin, TimestampMixin, Base)
     __tablename__ = "companies"
     __table_args__ = (
         CheckConstraint("btrim(display_name) <> ''", name="display_name_not_blank"),
+        CheckConstraint("naf_code ~ '^[0-9]{2}[.][0-9]{2}[A-Z]$'", name="naf_format"),
         CheckConstraint("siren ~ '^[0-9]{9}$'", name="siren_format"),
         CheckConstraint(
             "proposed_services <@ ARRAY['iguard','flexisme','transepteur',"
@@ -67,6 +68,7 @@ class Company(UUIDPrimaryKeyMixin, OrganizationOwnedMixin, TimestampMixin, Base)
     siren: Mapped[str | None] = mapped_column(String(9), unique=True)
     website_url: Mapped[str | None] = mapped_column(Text)
     email_domain: Mapped[str | None] = mapped_column(String(253), index=True)
+    naf_code: Mapped[str | None] = mapped_column(String(6))
     size_label: Mapped[str | None] = mapped_column(String(100))
     # NULL = not classified yet (PME / grande entreprise / institutionnel), set by a person.
     company_kind: Mapped[CompanyKind | None] = mapped_column(text_enum(CompanyKind, "company_kind"))
@@ -80,7 +82,7 @@ class Company(UUIDPrimaryKeyMixin, OrganizationOwnedMixin, TimestampMixin, Base)
     project_type: Mapped[str | None] = mapped_column(Text)
     circoe_references: Mapped[str | None] = mapped_column(Text)
     client_approach: Mapped[str | None] = mapped_column(Text)
-    # Set on the company that IS an organisation using VIPER (CIRCOE): its members' fiches live there.
+    # The company representing a VIPER organisation also holds its members’ records.
     represents_organization_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("organizations.id", ondelete="SET NULL"), unique=True
     )

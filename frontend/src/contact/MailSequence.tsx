@@ -2,11 +2,13 @@ import { useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import { type MessageSequence, type MessageStep, useMessageMutations, useMessageSequence } from '../api/contact'
+import { usePrepareMail } from '../api/contactHistory'
+import { useElapsed } from '../lib/useElapsed'
 import { historyKeys } from '../api/history'
 import { refreshAfterWrite } from '../api/refresh'
 import { EditorSection } from '../prospects/EditorSection'
 import { Button } from '../ui/Button'
-import { AlertIcon, SpinnerIcon } from '../ui/icons'
+import { AlertIcon, RepeatIcon, SpinnerIcon } from '../ui/icons'
 import { Tabs } from '../ui/Tabs'
 import { stepLabel } from './labels'
 import { type AiInstruction, NO_INSTRUCTION } from './aiDraftModel'
@@ -25,17 +27,20 @@ function messageOf(sequence: MessageSequence, step: MessageStep) {
 }
 
 interface MailSequenceProps {
+  allowInitialDraft: boolean
   prospectId: string
   onDirtyChange: (dirty: boolean) => void
   // The workbench's « Précédent » / « Suivant », on the editor's action row.
   navigation?: ReactNode
 }
 
-// The mail sequence of the workbench (decisions 20-24): three tabs Contact / R1 / R2, each with its message's status,
+// Keep the initial message, one optional follow-up and any other existing drafts accessible,
 // and the editor of the selected step. Unsaved text is kept per step, so switching tabs loses nothing (a dot marks a
 // tab with unsaved changes, and the typed send moment is kept too); leaving the prospect with unsaved text asks first (Workbench.tsx).
-export function MailSequence({ prospectId, onDirtyChange, navigation }: MailSequenceProps) {
+export function MailSequence({ allowInitialDraft, prospectId, onDirtyChange, navigation }: MailSequenceProps) {
   const query = useMessageSequence(prospectId)
+  const prepare = usePrepareMail(prospectId)
+  const elapsed = useElapsed(prepare.isPending ? prepare.submittedAt : null)
   const mutations = useMessageMutations(prospectId)
   const [selected, setSelected] = useState<MessageStep | null>(null)
   const [drafts, setDrafts] = useState<Partial<Record<MessageStep, MailForm>>>({})
@@ -71,6 +76,10 @@ export function MailSequence({ prospectId, onDirtyChange, navigation }: MailSequ
     void refreshAfterWrite(queryClient, [
       ['contact', 'page'],
       ['contact', 'dashboard'],
+      ['contact', 'sent'],
+      ['prospects', prospectId],
+      ['prospection'],
+      ['metrics'],
       historyKeys.subject('prospects', prospectId),
     ])
   }, [statuses, stepCodes, queryClient, prospectId])
@@ -95,7 +104,7 @@ export function MailSequence({ prospectId, onDirtyChange, navigation }: MailSequ
 
   if (query.isPending) {
     return (
-      <EditorSection title="Séquence mail">
+      <EditorSection title="Messages">
         <p className="contact-panel__status" role="status">
           <SpinnerIcon size={18} className="btn__spinner" />
           Chargement des messages…
@@ -105,7 +114,7 @@ export function MailSequence({ prospectId, onDirtyChange, navigation }: MailSequ
   }
   if (query.isError) {
     return (
-      <EditorSection title="Séquence mail">
+      <EditorSection title="Messages">
         <div className="contact-panel__error" role="alert">
           <AlertIcon size={16} />
           Messages indisponibles ({query.error.message}).
@@ -118,7 +127,39 @@ export function MailSequence({ prospectId, onDirtyChange, navigation }: MailSequ
   }
 
   const data = query.data
+  const canStart = data.sequence.next_step === null
+    && !data.sequence.do_not_contact
+    && !data.sequence.out_of_campaign
+    && !data.sequence.block
+    && (!data.sequence.state || data.sequence.state === 'neutral')
+  const start = canStart && (
+    <div className="contact-panel__actions">
+      <Button icon={RepeatIcon} loading={prepare.isPending} onClick={() => {
+        prepare.mutate(undefined, {
+          onSuccess: () => { setSelected(null) },
+          onError: (error) => { console.error('contact_prepare.failed', error.name) },
+        })
+      }}>
+        {prepare.isPending ? `Préparation… ${String(elapsed)} s · Veuillez patienter` : 'Préparer un nouveau message'}
+      </Button>
+      {prepare.isError && <p role="alert">{prepare.error.message}</p>}
+    </div>
+  )
+  if (canStart && data.sequence.sequence_id === null) {
+    return (
+      <EditorSection title="Messages">
+        <p>La préparation ouvre un brouillon. Vous choisissez ensuite si vous souhaitez le programmer.</p>
+        {start}
+        {navigation}
+      </EditorSection>
+    )
+  }
   const step = selected ?? firstStep(stepCodes, data.sequence.next_step)
+  const optional = data.sequence.next_step !== null && !data.sequence.closed && stepCodes.find((id) => id !== 'contact' && messageOf(data, id)?.status !== 'sent')
+  const visible = stepCodes.filter((id) => {
+    const savedMessage = messageOf(data, id)
+    return id === 'contact' || id === optional || id === step || dirtySteps.includes(id) || (savedMessage && savedMessage.status !== 'sent')
+  })
   const message = messageOf(data, step)
   // A claim is judged at the moment the sequence was read (the polling of `useMessageSequence` reads it again).
   const clock = { now: query.dataUpdatedAt, claimTtlSeconds: data.defaults.dispatch_claim_ttl_seconds }
@@ -128,17 +169,18 @@ export function MailSequence({ prospectId, onDirtyChange, navigation }: MailSequ
   const draft = actions.editable ? drafts[step] : undefined
 
   return (
-    <EditorSection title="Séquence mail">
+    <EditorSection title="Messages">
       <p className="visually-hidden" role="status" aria-live="polite">
         {serverNews}
       </p>
+      {start}
       <Tabs
-        label="Étapes de la séquence"
+        label="Messages et relances facultatives"
         selected={step}
         onSelect={setSelected}
-        tabs={stepCodes.map((id) => ({
+        tabs={visible.map((id) => ({
           id,
-          label: stepLabel(id),
+          label: id === 'contact' || id === optional ? stepLabel(id) : messageOf(data, id)?.subject || 'Autre message',
           extra: (
             <>
               <MessageBadge status={messageOf(data, id)?.status ?? null} />
@@ -153,6 +195,7 @@ export function MailSequence({ prospectId, onDirtyChange, navigation }: MailSequ
       >
         <MailEditor
           key={step}
+          allowInitialDraft={allowInitialDraft}
           step={step}
           sequence={data}
           message={message}

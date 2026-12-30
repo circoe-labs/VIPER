@@ -1,11 +1,11 @@
 /* Home = global view: header, KPI cards on top, charts under (home-charts.css). Semantic tokens only (dark and light);
    the header is the shared PageHeader so its buttons, baseline and gaps are the ones of every page. */
 
-.home-dashboard { display: grid; gap: var(--space-6); min-width: 0; align-content: start; }
+.home-dashboard { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-6); min-width: 0; align-content: start; }
 .home-dashboard .page-header { margin-bottom: 0; align-items: center; }
 /* Two equal columns: both buttons share the width of the wider one, same height, same gap. */
 .home-dashboard .page-header__actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; align-items: stretch; justify-self: end; }
-.home-dashboard .page-header__actions .btn { min-width: 12.5rem; }
+.home-dashboard .page-header__actions .btn { min-width: min(100%, 12.5rem); white-space: normal; }
 .home-dashboard__state { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: 0; color: var(--color-text-muted); }
 .home-dashboard__state--error { color: var(--color-danger-fg); }
 
@@ -13,15 +13,31 @@
    then 3x2, 2x3, 1x6 — always a full rectangle, never a ragged last row. */
 .home-dashboard__cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-4); margin: 0; padding: 0; list-style: none; min-width: 0; }
 .home-dashboard__cards > li { min-width: 0; }
+/* Native table layout enforces an intrinsic width even on visually hidden chart data. */
+.home-dashboard table.visually-hidden { display: block; }
+.home-dashboard__cards .kpi-card__chip { white-space: normal; text-wrap: balance; overflow-wrap: anywhere; }
+.home-dashboard__cards { --kpi-sub-height: 2rem; }
 
 @media (max-width: 1650px) {
   .home-dashboard__cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-@media (max-width: 760px) {
+@media (max-width: 70rem) {
   .home-dashboard .page-header { align-items: flex-start; flex-direction: column; }
+  .home-dashboard .page-header__actions { justify-self: start; max-width: 100%; }
+}
+@media (max-width: 760px) {
   .home-dashboard .page-header__actions { width: 100%; grid-auto-flow: row; }
   .home-dashboard__cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 480px) {
-  .home-dashboard__cards { grid-template-columns: minmax(0, 1fr); }
+  .home-dashboard__cards { gap: var(--space-2); }
+  .home-dashboard__cards .kpi-card__chip { padding-inline: var(--space-1); }
+  .home-dashboard .home-chart { padding: var(--space-3); }
+  .home-dashboard .week-bars__columns { gap: var(--space-1); }
+  .home-dashboard :is(.week-bars__column:nth-child(even) .week-bars__label, .line-chart__labels > :nth-child(even)) { visibility: hidden; }
+  .home-dashboard__cards .kpi-card { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'name' 'value' 'sub'; padding: var(--space-2); }
+  .home-dashboard__cards .kpi-card__icon { display: none; }
+  .home-dashboard__cards .kpi-card__name { padding-right: var(--space-4); font-size: var(--text-sm); }
+  .home-dashboard__cards .kpi-card__value { font-size: var(--text-2xl); }
+  .home-dashboard .hbars__row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'label value' 'track track' 'detail detail'; }
 }

@@ -22,23 +22,25 @@ Every mutation takes the server-side actor, annotates the audit event of each ro
 (`company.*`, `establishment.*` with the company as subject) and flushes; the caller commits.
 """
 
+import re
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import date, datetime
 
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.actor import ActorContext
 from app.core.identifiers import HOSTNAME, SCHEME, luhn_valid, siret_key_valid, website_address
-from app.models import CommercialSegment, Company, Establishment
+from app.models import AgentThread, CommercialSegment, Company, Establishment
 from app.models.enums import ActivityStatus, Civility, CompanyKind, ContactabilityStatus
 from app.models.taxonomies import ActivityCategory
 from app.repositories import companies as repository
 from app.repositories import import_reference
 from app.repositories.list_sort import EntitySort
-from app.services import audit, eligibility, lifecycle_view
+from app.services import audit, deletion, eligibility, lifecycle_view
 from app.services.errors import (
     DuplicateValueError,
     ExistingValue,
@@ -96,6 +98,7 @@ class CompanyInput:
     siren: str | None = None
     website_url: str | None = None
     email_domain: str | None = None
+    naf_code: str | None = None
     size_label: str | None = None
     company_kind: CompanyKind | None = None
     commercial_segment_id: uuid.UUID | None = None
@@ -152,6 +155,7 @@ class CompanyDetail:
     siren: str | None
     website_url: str | None
     email_domain: str | None
+    naf_code: str | None
     size_label: str | None
     company_kind: CompanyKind | None
     commercial_segment: TaxonomyRef | None
@@ -219,6 +223,15 @@ def _identifier(field: str, value: str | None, length: int, label: str) -> str |
     if len(digits) != length or not digits.isascii() or not digits.isdigit():
         raise InvalidFieldError(field, f"{label} must have {length} digits.", "format")
     return digits
+
+
+def normalize_naf(value: str | None) -> str | None:
+    code = (value or "").strip().upper()
+    if not code:
+        return None
+    if not re.fullmatch(r"[0-9]{2}[.]?[0-9]{2}[A-Z]", code):
+        raise InvalidFieldError("naf_code", "Expected an APE code such as 52.29B.", "format")
+    return code[:2] + "." + code[-3:]
 
 
 def normalize_siren(value: str | None, *, current: str | None = None) -> str | None:
@@ -348,6 +361,7 @@ def _clean(session: Session, data: CompanyInput, company: Company | None) -> _Cl
         siren=normalize_siren(data.siren, current=company.siren if company else None),
         website_url=normalize_website(data.website_url),
         email_domain=normalize_email_domain(data.email_domain),
+        naf_code=normalize_naf(data.naf_code),
         size_label=_line("size_label", data.size_label, SIZE_MAX_LENGTH),
         company_kind=data.company_kind,
         commercial_segment_id=data.commercial_segment_id,
@@ -476,6 +490,7 @@ def get_company(session: Session, company_id: uuid.UUID) -> CompanyDetail:
         siren=company.siren,
         website_url=company.website_url,
         email_domain=company.email_domain,
+        naf_code=company.naf_code,
         size_label=company.size_label,
         company_kind=company.company_kind,
         commercial_segment=_ref(segment) if segment else None,
@@ -505,6 +520,9 @@ def list_companies(
     segments: Sequence[uuid.UUID | str] = (),
     categories: Sequence[uuid.UUID | str] = (),
     departments: Sequence[str] = (),
+    regions: Sequence[str] = (),
+    cities: Sequence[str] = (),
+    postal_codes: Sequence[str] = (),
     services: Sequence[str] = (),
     created_from: date | None = None,
     created_to: date | None = None,
@@ -522,6 +540,9 @@ def list_companies(
         segments=segments,
         categories=categories,
         departments=departments,
+        regions=regions,
+        cities=cities,
+        postal_codes=postal_codes,
         services=services,
         created_from=created_from,
         created_to=created_to,
@@ -614,6 +635,7 @@ COMPANY_FIELDS = (
     "siren",
     "website_url",
     "email_domain",
+    "naf_code",
     "size_label",
     "company_kind",
     "commercial_segment_id",
@@ -674,6 +696,7 @@ def _save_establishments(
     translate = _identifier_translator(session, cleaned.company, company)
     owned = {row.id: row for row in company.establishments}
     kept = {item.id for item in wanted if item.id is not None}
+    deletion.check_warehouses(session, owned.keys() - kept, lock=True)
     first_pass = {
         item.id
         for item in wanted
@@ -840,12 +863,15 @@ def complete_company(
 def delete_company(session: Session, actor: ActorContext, company_id: uuid.UUID) -> None:
     """Delete a company no prospect references (else `InUseError` with the count). Its
     establishments are deleted first, each with its own audit event."""
-    company = _company(session, company_id)
-    if (error := _in_use(session, company.id)) is not None:
+    company = session.get(Company, company_id, with_for_update=True, populate_existing=True)
+    if company is None:
+        raise NotFoundError("Company not found.")
+    if (error := deletion_blocker(session, company.id)) is not None:
         raise error
+    deletion.check_warehouses(session, [site.id for site in company.establishments], lock=True)
 
     def still_used(error: IntegrityError) -> InUseError | None:
-        return _in_use(session, company.id) if is_foreign_key_violation(error) else None
+        return deletion_blocker(session, company.id) if is_foreign_key_violation(error) else None
 
     with translated_violations(session, still_used):
         for row in list(company.establishments):
@@ -855,6 +881,11 @@ def delete_company(session: Session, actor: ActorContext, company_id: uuid.UUID)
         session.delete(company)
 
 
-def _in_use(session: Session, company_id: uuid.UUID) -> InUseError | None:
+def deletion_blocker(session: Session, company_id: uuid.UUID) -> InUseError | None:
     used = repository.count_prospects(session, company_id)
-    return InUseError({"prospects": used}) if used else None
+    if used:
+        return InUseError({"prospects": used})
+    threads = session.scalar(
+        select(func.count()).select_from(AgentThread).where(AgentThread.company_id == company_id)
+    )
+    return InUseError({"agent_threads": threads}) if threads else None

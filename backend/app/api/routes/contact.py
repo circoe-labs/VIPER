@@ -15,11 +15,11 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Path, Query, Request
+from fastapi import APIRouter, Path, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import CurrentActor, SessionDep
+from app.api.dependencies import AuthDep, CurrentActor, SessionDep
 from app.api.errors import business_errors
 from app.api.routes.email_identity import IdentityDoubtOut
 from app.api.routes.send_situation import SendSituationOut
@@ -40,9 +40,13 @@ from app.services.contact_dashboard import (
     ContactSort,
 )
 from app.services.contact_dispatch_state import DispatchReason, dispatch_state
+from app.services.contact_history import Journal, Period, Signal, journal
+from app.services.contact_preparation import ensure_sequence
 from app.services.contact_workflow import IsoWeek
 from app.services.errors import InvalidFieldError
+from app.services.infomaniak_history import Imported, Preview, Selection, SyncRequest, synchronize
 from app.services.prospection.query import LIST_MAX_LIMIT
+from app.services.toolbox.integration import ToolboxIntegration
 
 router = APIRouter(prefix="/contact", tags=["contact"])
 
@@ -176,6 +180,7 @@ class ContactRowOut(BaseModel):
     contactability_status: ContactabilityStatus
     block: str | None
     tracking_status: ContactTrackingStatus
+    contact_status: str
     cohort_id: uuid.UUID | None
     cohort_code: str | None
     cohort_starts_on: date | None
@@ -343,6 +348,52 @@ def dashboard_out(state: Any, session: Session, filters: ContactFilters) -> Cont
     )
 
 
+@router.get("/sent")
+def sent(
+    session: SessionDep,
+    q: Search = None,
+    start: date | None = None,
+    end: date | None = None,
+    period: Period = "week",
+    signal: Signal | None = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 25,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Journal:
+    with business_errors():
+        return journal(
+            session,
+            period=period,
+            q=q,
+            start=start,
+            end=end,
+            signal=signal,
+            limit=limit,
+            offset=offset,
+        )
+
+
+@router.post("/sent/infomaniak")
+def sync_infomaniak(
+    body: SyncRequest,
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    auth: AuthDep,
+    actor: CurrentActor,
+) -> Selection | Preview | Imported:
+    response.headers["Cache-Control"] = "no-store"
+    integration: ToolboxIntegration = request.app.state.toolbox
+    with business_errors():
+        return synchronize(session, auth.user, actor, body, integration.required_sent_mailbox)
+
+
+@router.post("/{prospect_id}/prepare", status_code=204)
+def prepare(prospect_id: uuid.UUID, session: SessionDep, actor: CurrentActor) -> None:
+    """Open the mail editor on request. Do not write, validate or send a message."""
+    with business_errors():
+        ensure_sequence(session, actor, prospect_id, renew_finished=True)
+
+
 @router.get("/scheduling")
 def scheduling(session: SessionDep, week: Week = None) -> SchedulingOut:
     """What is scheduled (by step and by day), what is still to validate or schedule, and the
@@ -406,6 +457,7 @@ class ContactOverviewOut(contact_presentation.Overview):
 def overview(
     request: Request,
     session: SessionDep,
+    category: ContactCategory = ContactCategory.CONTACTED,
     q: Search = None,
     tracking_status: ContactTrackingStatus | None = None,
     company: CohortParam = None,
@@ -416,7 +468,7 @@ def overview(
         if level is not None and level not in level_keys(app_settings.max_follow_ups(session)):
             raise InvalidFieldError("level", "Unknown level.", "unknown_level")
         filters = ContactFilters(
-            category=ContactCategory.CONTACTED,
+            category=category,
             search=q,
             tracking_status=tracking_status,
             company=_cohort(company),

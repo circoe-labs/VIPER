@@ -8,8 +8,8 @@ import { apiGet, apiRequest, SAVE_TIMEOUT_MS } from './client'
 import { type HistoryActor, historyKeys } from './history'
 import { homeKeys } from './home'
 import type { ProfileCompleteness, ProfileCompletenessCriterion } from './profileCompleteness'
-import { type ActivityStatus, type ChannelVerification, prospectionKeys, type TrackingStatus, type VerificationState } from './prospection'
-import { refreshAfterWrite } from './refresh'
+import { type ActivityStatus, type ContactStatus, type ChannelVerification, prospectionKeys, type TrackingStatus, type VerificationState } from './prospection'
+import { refreshAfterDeletion, refreshAfterWrite } from './refresh'
 import { sequenceKeys } from './sequences'
 import { settingsKeys } from './settings'
 
@@ -188,6 +188,7 @@ export interface ProspectSaved extends Prospect {
 }
 
 export interface Prospect {
+  contact_status?: ContactStatus
   id: string
   // Opaque aggregate version, sent back with every write (409 `conflict` when stale).
   version: string
@@ -323,6 +324,7 @@ export function useProspectMutations() {
       historyKeys.subject('prospects', prospect.id),
       contactKeys.all,
       homeKeys.all,
+      ['metrics'],
       sequenceKeys.prospect(prospect.id),
     ])
   }
@@ -341,6 +343,11 @@ export function useProspectMutations() {
         apiRequest<Prospect>('PUT', `${prospectPath(id)}/contactability`, { body, timeoutMs: SAVE_TIMEOUT_MS }),
       onSuccess: saved,
     }),
+    contactStatus: useMutation({
+      mutationFn: ({ id, version, status }: { id: string; version: string; status: ContactStatus }) =>
+        apiRequest<Prospect>('PATCH', `${prospectPath(id)}/contact-status`, { body: { version, status }, timeoutMs: SAVE_TIMEOUT_MS }),
+      onSuccess: saved,
+    }),
     // The commercial state outside the form's save (« Défaillant », « Reprendre », the Contact workbench): answers the
     // whole view, like the other writes.
     tracking: useMutation({
@@ -351,9 +358,10 @@ export function useProspectMutations() {
     remove: useMutation({
       mutationFn: ({ id, version }: { id: string; version: string }) =>
         apiRequest<undefined>('DELETE', `${prospectPath(id)}?version=${encodeURIComponent(version)}`, { timeoutMs: SAVE_TIMEOUT_MS }),
+      onError: (error) => { console.error('prospect.delete_failed', error.name) },
       onSuccess: (_, { id }) => {
         queryClient.removeQueries({ queryKey: prospectKeys.detail(id) })
-        void refreshAfterWrite(queryClient, [prospectionKeys.all, companyKeys.all])
+        void refreshAfterDeletion(queryClient)
       },
     }),
   }

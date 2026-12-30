@@ -4,7 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { apiGet, apiRequest } from './client'
 import type { IdentityDoubt } from './emailIdentity'
 import { historyKeys } from './history'
-import type { ActivityStatus, TrackingStatus } from './prospection'
+import type { ActivityStatus, ContactStatus, TrackingStatus } from './prospection'
 import { refreshAfterWrite } from './refresh'
 import { sequenceKeys } from './sequences'
 import type { ToolboxState } from './toolbox'
@@ -93,6 +93,7 @@ export interface ContactDashboard {
 }
 
 export interface ContactRow {
+  contact_status?: ContactStatus
   id: string
   civility: 'mr' | 'ms' | null
   first_name: string | null
@@ -168,10 +169,11 @@ function contactFilterParams(criteria: ContactListCriteria): URLSearchParams {
   return params
 }
 
-export function useContactOverview(criteria: ContactListCriteria) {
+export function useContactOverview(criteria: ContactListCriteria, enabled = true, category = 'contacted') {
   return useQuery({
-    queryKey: [...contactKeys.all, 'overview', criteria],
-    queryFn: ({ signal }) => apiGet<ContactOverview>(`/contact/overview?${contactFilterParams(criteria).toString()}`, signal),
+    enabled,
+    queryKey: [...contactKeys.all, 'overview', category, criteria],
+    queryFn: ({ signal }) => apiGet<ContactOverview>(`/contact/overview?category=${encodeURIComponent(category)}&${contactFilterParams(criteria).toString()}`, signal),
     placeholderData: keepPreviousData,
   })
 }
@@ -249,6 +251,8 @@ export interface MessageSequence {
     block?: Block | null
     // No message may be created, edited, validated, scheduled or reopened.
     closed: boolean
+    sequence_id?: string | null
+    out_of_campaign?: boolean
     // The step to send next (`contact`, `r1`…), derived from the real sends; null when finished or without cohort.
     next_step?: string | null
     // « Max relances » (2 at most): the last step that can be prepared.

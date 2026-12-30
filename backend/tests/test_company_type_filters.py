@@ -35,13 +35,13 @@ def test_company_type_filters_share_counts_and_paginate(
             )
             for index in range(2)
         }
-    params = {"company_kind": kind, "limit": 1}
+    params: dict[str, str | int] = {"company_kind": kind, "limit": 1}
     page = client.get("/api/companies", params=params)
     assert page.status_code == 200, page.text
     assert page.json()["total"] == 1
     assert page.json()["items"][0]["id"] == companies[kind]
     assert page.json()["items"][0]["company_kind"] == (None if kind == "unclassified" else kind)
-    prospect_params = {**params, "validated_only": "true"}
+    prospect_params: dict[str, str | int] = {**params, "validated_only": "true"}
     first = client.get("/api/prospection/prospects", params=prospect_params).json()
     second = client.get(
         "/api/prospection/prospects", params={**prospect_params, "offset": 1}

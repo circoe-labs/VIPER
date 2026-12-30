@@ -53,17 +53,17 @@ export const SEGMENT_INFO: Record<Segment, SegmentInfo> = {
   },
   to_contact: {
     label: 'À contacter',
-    hint: 'Dans une semaine de contact de campagne, Contact pas encore envoyé (hors S0, opposition, inactifs et erreur sur le mail).',
+    hint: 'Prospects actifs à contacter, y compris sans date ni campagne.',
     icon: UsersIcon,
   },
   due: {
-    label: 'Échus',
-    hint: 'Contact ou relance à envoyer, échéance arrivée ou dépassée (hors opposition et inactifs).',
+    label: 'À contacter',
+    hint: 'Prospects actifs à contacter, y compris sans date ni campagne.',
     icon: ClockIcon,
   },
   contacted: {
-    label: 'Contactés',
-    hint: 'Au moins un e-mail réellement envoyé (toutes séquences), ou une réponse ou un RDV enregistré.',
+    label: 'Déjà contacté',
+    hint: 'Contact déclaré manuellement ou confirmé par un envoi.',
     icon: CheckCircleIcon,
   },
   email_error: {
@@ -73,7 +73,7 @@ export const SEGMENT_INFO: Record<Segment, SegmentInfo> = {
   },
   no_response: {
     label: 'Sans réponse',
-    hint: 'En séquence, au moins un envoi, ni réponse ni RDV, relances pas terminées (hors opposition et inactifs).',
+    hint: 'Prospects actifs déjà contactés sans réponse ni rendez-vous enregistré.',
     icon: MinusCircleIcon,
   },
   responses: {
@@ -150,14 +150,14 @@ export const SEGMENT_GROUPS: { id: 'base' | 'verification' | 'contact'; title: s
   {
     id: 'contact',
     title: 'Suivi de contact',
-    segments: ['to_contact', 'due', 'contacted', 'no_response', 'responses', 'appointments', 'email_error'],
+    segments: ['to_contact', 'contacted', 'no_response', 'responses', 'appointments', 'email_error'],
   },
 ]
 
 // Commercial state labels (backend contact_workflow.STATE_LABELS). `neutral` (« En séquence ») has no badge in the
 // lists; it is named where a state must be (select option, filter, history, export).
 export const TRACKING_LABELS: Record<TrackingStatus, string> = {
-  neutral: 'En séquence',
+  neutral: 'Sans retour',
   response_received: 'Réponse reçue',
   appointment_obtained: 'RDV pris',
   not_interested: 'Non intéressé',
@@ -170,21 +170,8 @@ export function stateLabel(status: TrackingStatus | null): string | null {
   return status && status !== 'neutral' ? TRACKING_LABELS[status] : null
 }
 
-const SENT_LEVEL = /^r([1-9]\d?)_sent$/
-
-// The level of a sequence from its key (backend contact_steps.level_key): what was really sent. One wording for every
-// screen, whatever `level_label` the API also gives (the lists' « R2 envoyée », the sheet's next step « R3 »).
-export function levelLabel(level: string): string {
-  if (level === 'contact_pending') return 'Contact à envoyer'
-  if (level === 'contact_sent') return 'Contact envoyé'
-  if (level === 'finished') return 'Relance terminée'
-  const rank = SENT_LEVEL.exec(level)?.[1]
-  return rank ? `R${rank} envoyée` : level
-}
-
-// « Contact », « R2 »: the step to send next from its code (`contact`, `r2`).
 export function stepLabel(step: string): string {
-  return step === 'contact' ? 'Contact' : step.toUpperCase()
+  return step === 'contact' ? 'Contact' : 'Relance manuelle'
 }
 
 // D12: a missing function, e-mail or phone (without another channel) is shown « À vérifier » — never stored.

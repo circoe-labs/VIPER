@@ -4,7 +4,7 @@ import type { Prospect } from '../api/prospects'
 import { type Place, type Sequence, useProspectSequences, useSequenceMutations } from '../api/sequences'
 import { useProspectMutations } from '../api/prospects'
 import { SendBadge, SendLines } from '../contact/SendStatus'
-import { CohortBadge, DueBadge, EmailErrorBadge, LevelBadge, StateBadge } from '../prospection/ContactBadges'
+import { CohortBadge, EmailErrorBadge, StateBadge } from '../prospection/ContactBadges'
 import { formatDay, stepLabel, TRACKING_LABELS } from '../prospection/labels'
 import { StatusBadge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -13,7 +13,6 @@ import { EditorSection } from './EditorSection'
 import { CohortDialog, ConfirmActionDialog, MarkSentDialog } from './SequenceDialogs'
 import {
   END_REASON_LABELS,
-  isDue,
   pauseText,
   SEND_SOURCE_LABELS,
   sequenceActions,
@@ -184,7 +183,7 @@ export function SequenceSection({ prospect, pendingChanges = false, onChanged, c
         <ConfirmActionDialog
           title="Reprendre en séquence ?"
           lines={[
-            'L’état repasse « En séquence » : la séquence actuelle reprend là où elle s’était arrêtée (le niveau est conservé).',
+            'L’état repasse « Sans retour » : la séquence actuelle reprend là où elle s’était arrêtée (le niveau est conservé).',
             'Pour repartir de zéro avec une nouvelle séquence, changez plutôt de semaine de contact.',
           ]}
           pending={pending}
@@ -252,7 +251,6 @@ function SequenceBody({ prospect, place, sequences, onAction, notice, compact }:
   const state = prospect.tracking?.status ?? 'neutral'
   const actions = sequenceActions(place, prospect)
   const paused = pauseText(place, state)
-  const inCampaign = place.cohort !== null && !place.cohort.out_of_campaign
   return (
     <>
       {place.email_error && (
@@ -275,35 +273,15 @@ function SequenceBody({ prospect, place, sequences, onAction, notice, compact }:
             <span className="sequence-facts__hint">Date reprise de l’ancien suivi : à confirmer dans Paramètres.</span>
           )}
         </Fact>
-        <Fact label="Niveau">
-          {inCampaign && place.level ? (
-            <span className="sequence-facts__line">
-              <LevelBadge level={place.level} />
-              <span className="sequence-facts__hint">
-                {place.sent_count} envoi{place.sent_count > 1 ? 's' : ''} · relances jusqu’à R{place.max_follow_ups}
-              </span>
-            </span>
-          ) : (
-            <span className="sequence-facts__hint">—</span>
-          )}
-        </Fact>
+        <Fact label="Envois enregistrés">{place.sent_count}</Fact>
         <Fact label="Prochain envoi">
-          {place.send && (
+          {place.send?.state === 'scheduled' ? (
             <span className="sequence-facts__line">
               <SendBadge send={place.send} />
               <SendLines send={place.send} />
             </span>
-          )}
-          {place.next_due_on && place.next_step ? (
-            !(place.send?.step === place.next_step && (place.send.state === 'scheduled' || place.send.state === 'unconfirmed')) && (
-              <span className="sequence-facts__line">
-                {place.send ? 'Échéance théorique : ' : `${stepLabel(place.next_step)} à envoyer le `}
-                {formatDay(place.next_due_on)}
-                {isDue(place, prospect.today) && <DueBadge />}
-              </span>
-            )
           ) : (
-            !place.send && <span className="sequence-facts__hint">{paused ?? '—'}</span>
+            <span className="sequence-facts__hint">{paused ?? 'Aucun envoi prévu'}</span>
           )}
         </Fact>
         {(!compact || place.email_error) && (
@@ -428,7 +406,7 @@ function SequenceHistory({ sequences }: { sequences: Sequence[] }) {
               <ul className="sequence-history__sends" aria-label={`Messages de la séquence ${sequence.cohort.code}`}>
                 {sequence.messages.map((message) => (
                   <li key={message.message_id}>
-                    <strong>{message.step_label}</strong>
+                    <strong>{message.rank === 0 ? 'Contact' : 'Relance'}</strong>
                     {message.status === 'sent' ? (
                       <span>
                         envoyé{message.sent_at ? ` le ${formatDay(message.sent_at)}` : ''}

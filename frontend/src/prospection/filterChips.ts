@@ -29,6 +29,7 @@ export interface FilterNames {
 const unknown = () => undefined
 export const NO_NAMES: FilterNames = { role: unknown, referent: unknown, cohort: unknown, company: unknown, import_batch: unknown, commercial_segment: unknown, activity_category: unknown }
 
+export const CONTACT_STATUS_LABELS = { to_contact: 'À contacter', contacted: 'Déjà contacté' }
 export const COMPANY_KIND_CHOICES: Record<CompanyKindFilter, string> = { ...COMPANY_KIND_LABELS, unclassified: 'À classer' }
 export const WAREHOUSE_CATEGORY_LABELS: Record<WarehouseCategory, string> = { sme: 'PME/TPE', other: 'Autres', unclassified: 'À classer' }
 export const BOX_LABELS: Record<VerificationBox, string> = { validated: 'Emploi validé', uncertain: 'Incertain', todo: 'À vérifier', ignored: 'Mis de côté' }
@@ -87,6 +88,11 @@ export function activeFilters(view: ProspectionView, names: FilterNames = NO_NAM
   each('import_batch', view.import_batch, (id) => `Import : ${names.import_batch(id) ?? 'sélectionné'}`)
   named('activity_category', 'Secteur', 'sélectionné')
   named('commercial_segment', 'Segment', 'sélectionné')
+  each('contact_status', view.contact_status, (status) => CONTACT_STATUS_LABELS[status])
+  each('job_title', view.job_title, (title) => `Fonction : ${title}`)
+  each('region', view.region, (region) => region)
+  each('city', view.city, (city) => `Ville : ${city}`)
+  each('postal_code', view.postal_code, (code) => `Code postal : ${code}`)
   each('department', view.department, (code) => `Département : ${code}`)
   each('services', view.services, (code) => `Service : ${SERVICES.find((service) => service.code === code)?.label ?? code}`)
   each('send_stage', view.send_stage, (stage) => `Envoi : ${SEND_STAGE_LABELS[stage]}`)

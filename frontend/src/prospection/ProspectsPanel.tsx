@@ -3,7 +3,6 @@ import { useCallback, useState } from 'react'
 
 import {
   fetchProspectPage,
-  type ProspectSort,
   filtersOf,
   PROSPECT_PAGE_SIZE,
   useProspectionOverview,
@@ -11,11 +10,12 @@ import {
 } from '../api/prospection'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
-import { AlertIcon, ChevronLeftIcon, ChevronRightIcon, PlusIcon, SpinnerIcon, UploadIcon, UsersIcon } from '../ui/icons'
+import { AlertIcon, ChevronLeftIcon, ChevronRightIcon, MailIcon, PlusIcon, SpinnerIcon, UploadIcon, UsersIcon } from '../ui/icons'
 import { Link } from 'react-router'
 import { serializeView, sortFor } from './criteria'
 import type { EntityPanelProps } from './entityPanel'
 import { activeFilters } from './filterChips'
+import { GroupMail } from './GroupMail'
 import { EntityToolbar } from './EntityToolbar'
 import { ProspectionControls } from './ProspectionFilters'
 import { ProspectList } from './ProspectList'
@@ -36,9 +36,10 @@ export function ProspectsPanel({ view, update, refine, search }: EntityPanelProp
   const queryClient = useQueryClient()
   const { canCreate, Editor } = useProspectEditor()
   const overview = useProspectionOverview()
-  const criteria = { ...filtersOf(view), segment: view.segment, review: view.review, sort: sortFor(view) as ProspectSort }
+  const criteria = { ...filtersOf(view), segment: view.segment, review: view.review, sort: sortFor(view) }
   const list = useProspectPage(criteria, view.page)
   const page = list.data
+  const [group, setGroup] = useState(false)
 
   // The queue is the list order when the editor opened (Save & Next); it ends when the editor closes.
   const [queue, setQueue] = useState<ProspectQueue | null>(null)
@@ -64,6 +65,9 @@ export function ProspectsPanel({ view, update, refine, search }: EntityPanelProp
         busy={list.isFetching}
         actions={
           <>
+            <Button icon={MailIcon} disabled={!page?.total || list.isPlaceholderData} onClick={() => { setGroup(true) }}>
+              Envoi groupé
+            </Button>
             <Button
               variant="primary"
               icon={PlusIcon}
@@ -116,6 +120,7 @@ export function ProspectsPanel({ view, update, refine, search }: EntityPanelProp
         </>
       )}
 
+      {group && <GroupMail criteria={criteria} onClose={() => { setGroup(false) }} />}
       {view.prospect !== null && queue !== null && <Editor target={view.prospect} queue={queue} onNavigate={navigateEditor} />}
     </section>
   )

@@ -1,7 +1,6 @@
 import { useState } from 'react'
 
-import { COMPANY_KIND_LABELS, type CompanyListItem, useCompanyMutations } from '../api/companies'
-import { ConfirmDelete } from '../admin/adminShared'
+import { COMPANY_KIND_LABELS, type CompanyListItem } from '../api/companies'
 import { FILE_STATUS_LABELS, FILE_STATUS_TONES, missingText } from '../api/fileStatus'
 import { LifecycleBadge } from '../lifecycle/LifecycleBadge'
 import { useLifecycleMenu } from '../lifecycle/useLifecycleMenu'
@@ -9,6 +8,7 @@ import { StatusBadge } from '../ui/Badge'
 import { PencilIcon, TrashIcon } from '../ui/icons'
 import { useRowMenu } from '../ui/RowMenu'
 import { Table } from '../ui/Table'
+import { DeleteCompanyDialog } from './CompanyEditorParts'
 import { useCompanyEditor } from './CompanyEditorProvider'
 import { formatSiren } from './companyForm'
 import './companies.css'
@@ -24,7 +24,6 @@ export function companyInitials(name: string): string {
 // (domain, segment, then SIREN and city) fold away as the page narrows (companies.css), the page itself scrolls.
 export function CompanyTable({ items }: { items: CompanyListItem[] }) {
   const openEditor = useCompanyEditor()
-  const { remove } = useCompanyMutations()
   const [deleting, setDeleting] = useState<CompanyListItem | null>(null)
   const lifecycle = useLifecycleMenu()
   const rowMenu = useRowMenu<CompanyListItem>(
@@ -73,8 +72,12 @@ export function CompanyTable({ items }: { items: CompanyListItem[] }) {
     </Table>
     {rowMenu.menu}
     {lifecycle.dialog}
-    {deleting && <ConfirmDelete title="Supprimer cette entreprise ?" confirmLabel="Supprimer l’entreprise" pending={remove.isPending} error={remove.error} onClose={() => { remove.reset(); setDeleting(null) }} onConfirm={() => { remove.mutate(deleting.id, { onSuccess: () => { setDeleting(null) } }) }}>
-      <p>« {deleting.display_name} » est supprimée avec ses établissements. Impossible tant que des prospects lui sont rattachés.</p>
-    </ConfirmDelete>}
+    {deleting && (
+      <DeleteCompanyDialog
+        company={deleting}
+        onClose={() => { setDeleting(null) }}
+        onDeleted={() => { setDeleting(null) }}
+      />
+    )}
   </div>
 }

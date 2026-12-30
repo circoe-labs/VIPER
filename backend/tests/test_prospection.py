@@ -32,10 +32,10 @@ from app.models.enums import (
     SequenceEndReason,
     VerificationStatus,
 )
+from app.repositories.filter_conditions import NONE
 from app.services import contact_dashboard, email_identity, quality_alerts
 from app.services import prospects as prospect_service
 from app.services.prospection.query import (
-    NONE,
     ProspectFilters,
     ProspectSort,
     count_segments,
@@ -211,8 +211,7 @@ def cases(db_session: Session) -> dict[str, Prospect]:
     made["answered"] = case(s, company, "answered")
     track(s, made["answered"], response_received_at=at(TODAY))
     in_cohort(s, made["answered"], TODAY - timedelta(weeks=3), sends=2)
-    # A sequence ended without outcome (« Relance terminée », the former `failure`): contacted,
-    # but not an answer and no longer waiting for one.
+    # The number of follow-ups never creates a reply or clears the contact status.
     made["failure"] = case(s, company, "failure")
     in_cohort(s, made["failure"], TODAY - timedelta(weeks=8), sends=3, completed=True)
     # Set aside for good: terminal and do-not-contact, never contacted as such.
@@ -233,8 +232,7 @@ def cases(db_session: Session) -> dict[str, Prospect]:
     return made
 
 
-# Every case, then each segment's members. `to_contact` = actionable, in a campaign cohort, nothing
-# sent yet, nothing pausing it.
+# A manual decision needs no campaign. An appointment alone is no proof of sending.
 ALL_CASES = {
     "plain",
     "verified",
@@ -268,8 +266,6 @@ CONTACTED_CASES = {
     "blocked_waiting",
     "answered",
     "failure",
-    "appointment",
-    "appointment_date_only",
 }
 EXPECTED: dict[Segment, set[str]] = {
     Segment.ALL: ALL_CASES,
@@ -283,13 +279,15 @@ EXPECTED: dict[Segment, set[str]] = {
     - {"verified", "reset", "moved", "invalid_email", "unknown_email"},
     Segment.EMAIL_INVALID: {"invalid_email"},
     Segment.EMAIL_UNVERIFIED: {"reset", "moved", "unknown_email"},
-    Segment.TO_CONTACT: {"due_today", "due_past", "planned_tomorrow"},
+    Segment.TO_CONTACT: ALL_CASES
+    - CONTACTED_CASES
+    - {"blocked_due", "inactive_due", "ignored", "appointment"},
     # Something to send (the Contact or a follow-up) due no later than today: the Contact
     # planning's « à envoyer » (sequences rework S3). `answered` only has a response date: its
     # state is still `neutral`, so its R2 is due like on its sheet.
     Segment.DUE: {"due_today", "due_past", "waiting", "follow_up", "answered"},
     Segment.CONTACTED: CONTACTED_CASES,
-    Segment.NO_RESPONSE: {"waiting", "follow_up"},
+    Segment.NO_RESPONSE: {"waiting", "follow_up", "failure"},
     Segment.RESPONSES: {"answered", "appointment", "appointment_date_only"},
     Segment.APPOINTMENTS: {"appointment", "appointment_date_only"},
     Segment.EMAIL_ERROR: set(),  # no case of the fixture carries an open « Erreur sur le mail »

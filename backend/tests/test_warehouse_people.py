@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, TypedDict
 
 import pytest
 from fastapi import FastAPI
@@ -506,7 +506,11 @@ def test_a_company_is_proposed_from_domain_owner_or_name_and_never_arbitrarily(
     add_company(db_session, "Epsilon Exemple")
     add_company(db_session, "Epsilon Exemple SARL")
     anyone = listed("Anne Exemple")
-    for name, people, fields in (
+
+    class Fields(TypedDict, total=False):
+        owner_name: str
+
+    cases: tuple[tuple[str, list[dict[str, Any]], Fields], ...] = (
         ("Quai A", [listed("Anne Exemple", "anne@alpha.example")], {}),
         ("Quai B", [listed("Anne Exemple", "anne@beta.example")], {}),
         ("Quai C", [anyone], {"owner_name": "Gamma Exemple"}),
@@ -517,7 +521,8 @@ def test_a_company_is_proposed_from_domain_owner_or_name_and_never_arbitrarily(
         ("Entrepôt nord", [anyone], {}),
         ("Quai D", [listed("Anne", "a@alpha.example"), listed("Paul", "p@beta.example")], {}),
         ("Sans personne", [], {}),
-    ):
+    )
+    for name, people, fields in cases:
         site(db_session, *people, name=name, **fields)
     site(db_session, anyone, name="Déjà rattaché", company=named)
 

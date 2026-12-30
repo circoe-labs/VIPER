@@ -3,7 +3,17 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -12,9 +22,10 @@ from app.models.common import UUIDPrimaryKeyMixin
 
 class WarehouseDraft(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "warehouse_drafts"
+    __table_args__ = (CheckConstraint("phase IN (1, 2)", name="phase"),)
 
     warehouse_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("warehouses.id", ondelete="RESTRICT")
+        ForeignKey("warehouses.id", ondelete="RESTRICT"), index=True
     )
     warehouse_name: Mapped[str] = mapped_column(String(500))
     phase: Mapped[int] = mapped_column(Integer, server_default="1")
@@ -29,7 +40,9 @@ class WarehouseDraft(UUIDPrimaryKeyMixin, Base):
     revision: Mapped[int] = mapped_column(Integer, server_default="1")
     validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     validated_by: Mapped[str | None] = mapped_column(String(255))
-    human_validated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('false'))
+    human_validated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     send_state: Mapped[str | None] = mapped_column(String(30))
     remote_draft_id: Mapped[str | None] = mapped_column(String(255))

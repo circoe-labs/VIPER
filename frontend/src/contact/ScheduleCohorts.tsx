@@ -5,7 +5,7 @@ import { Button } from '../ui/Button'
 import { TextField } from '../ui/fields'
 import { AlertIcon, CalendarIcon } from '../ui/icons'
 import { Modal } from '../ui/Dialog'
-import { formatDateTime } from './labels'
+import { formatDateTime, stepLabel } from './labels'
 import { localDay, localZoneLabel, scheduleToIso } from './mailModel'
 import { rememberedMoment, rememberMoment } from './lastMoment'
 import { Notice } from './Notice'
@@ -13,7 +13,6 @@ import { Notice } from './Notice'
 // The three e-mails of a sequence; the server refuses a rank beyond « max relances » when it was lowered.
 const STEPS = MESSAGE_STEPS
 type Step = (typeof STEPS)[number]
-const STEP_LABEL: Record<Step, string> = { contact: 'Contact', r1: 'R1', r2: 'R2' }
 
 // « Programmer une série »: a date and a time typed once, applied to the validated mail of the chosen step for every
 // prospect of the chosen cohorts — instead of typing them prospect by prospect. Drafts are never validated for the
@@ -48,7 +47,7 @@ export function ScheduleCohorts({ cohort, nextStep }: { cohort: string; nextStep
       })
       rememberMoment(step, { date, time })
       const parts = [
-        `${String(result.scheduled)} mail${result.scheduled > 1 ? 's' : ''} ${STEP_LABEL[step]} programmé${result.scheduled > 1 ? 's' : ''} pour le ${formatDateTime(parsed.iso)}`,
+        `${String(result.scheduled)} mail${result.scheduled > 1 ? 's' : ''} ${stepLabel(step)} programmé${result.scheduled > 1 ? 's' : ''} pour le ${formatDateTime(parsed.iso)}`,
       ]
       if (result.validated > 0)
         parts.push(`dont ${String(result.validated)} validé${result.validated > 1 ? 's' : ''} au passage`)
@@ -123,22 +122,7 @@ export function ScheduleCohorts({ cohort, nextStep }: { cohort: string; nextStep
               Tous les mails de {cohort} sont déjà envoyés ou programmés : il n’y a rien de nouveau à programmer.
             </p>
           )}
-          <fieldset className="schedule-cohorts__group">
-            <legend>Étape</legend>
-            {STEPS.map((code) => (
-              <label key={code} className="schedule-cohorts__choice">
-                <input
-                  type="radio"
-                  name={`schedule-step-${cohort}`}
-                  checked={step === code}
-                  onChange={() => {
-                    setStep(code)
-                  }}
-                />
-                {STEP_LABEL[code]}
-              </label>
-            ))}
-          </fieldset>
+          <p>Message sélectionné · {stepLabel(step)}</p>
           <div className="schedule-cohorts__when">
             <TextField
               label="Date d’envoi"

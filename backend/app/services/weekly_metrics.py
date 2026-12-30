@@ -12,7 +12,7 @@ a stock count is never differenced. Definitions: doc/features/weekly-metrics.md.
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from sqlalchemy import and_, false, func, or_, select
+from sqlalchemy import false, func, select
 from sqlalchemy.orm import Session
 
 from app.core.business_time import BusinessWeek
@@ -31,7 +31,6 @@ from app.models.quality_alerts import QualityAlert
 from app.services import home
 from app.services.contact_dashboard import (
     ContactClock,
-    contacted_sql,
     in_sequence,
     overdue,
     to_send,
@@ -39,11 +38,11 @@ from app.services.contact_dashboard import (
 from app.services.contact_sequences import (
     EFFECTIVE_ALERT_SOURCES,
     email_error_sql,
-    finished_sql,
     next_due_at_sql,
     next_rank_sql,
 )
-from app.services.prospection.segments import has_appointment, join_segment_sources, to_contact
+from app.services.contact_status import contacted_sql, to_contact_sql
+from app.services.prospection.segments import has_appointment, join_segment_sources
 
 # Statuses a person can be moved to and that the status history records one event for.
 ENTRY_STATUSES = (
@@ -66,14 +65,14 @@ class WeeklyAdditions:
 class ContactStock:
     """Counts as of now (not weekly)."""
 
-    to_contact: int  # first contact planned, whatever its date (segment `to_contact`)
+    to_contact: int  # active pool awaiting contact, regardless of campaign
     to_send: int  # to send by the end of this week, overdue included
     overdue: int  # to_send with a due date before this week's Monday
     first_contact_to_send: int  # to_send at rank 0
     follow_up_to_send: int  # to_send at rank >= 1
     follow_up_overdue: int  # overdue at rank >= 1
     upcoming: int  # sequence in progress, next send due after this week
-    contacted: int  # at least one real send, any sequence
+    contacted: int  # effective decision, confirmed sends across campaigns
     responses: int  # state « Réponse reçue »
     appointments: int  # `has_appointment()`: « RDV pris » or a recorded appointment date
     mail_error: int  # open effective « Erreur sur le mail » (the « mail inactive » figure)
@@ -111,14 +110,15 @@ def contact_stock(session: Session, clock: ContactClock) -> ContactStock:
     sending, late, rank = to_send(window), overdue(window), next_rank_sql()
     statement = join_segment_sources(
         select(
-            func.count().filter(to_contact()),
+            func.count().filter(to_contact_sql()),
             func.count().filter(sending),
             func.count().filter(late),
             func.count().filter(sending, rank == 0),
             func.count().filter(sending, rank >= 1),
             func.count().filter(late, rank >= 1),
-            func.count().filter(in_sequence(), ~func.coalesce(sending, false()),
-                                next_due_at_sql().is_not(None)),
+            func.count().filter(
+                in_sequence(), ~func.coalesce(sending, false()), next_due_at_sql().is_not(None)
+            ),
             func.count().filter(contacted_sql()),
             func.count().filter(ContactTracking.status == S.RESPONSE_RECEIVED),
             func.count().filter(has_appointment()),
@@ -132,21 +132,27 @@ def contact_stock(session: Session, clock: ContactClock) -> ContactStock:
 def contact_events(session: Session, week: BusinessWeek) -> ContactWeekEvents:
     with whole_base_plan(session):
         first_contacts, first_appointments = home.weekly_recorded_firsts(session, week)
-        responses = session.scalar(
-            select(func.count()).where(
-                ContactTracking.response_received_at >= week.start,
-                ContactTracking.response_received_at < week.end,
+        responses = (
+            session.scalar(
+                select(func.count()).where(
+                    ContactTracking.response_received_at >= week.start,
+                    ContactTracking.response_received_at < week.end,
+                )
             )
-        ) or 0
-        mail_errors = session.scalar(
-            select(func.count(func.distinct(QualityAlert.prospect_id))).where(
-                QualityAlert.type == QualityAlertType.EMAIL_ERROR,
-                QualityAlert.source.in_(EFFECTIVE_ALERT_SOURCES),
-                QualityAlert.prospect_id.is_not(None),
-                QualityAlert.created_at >= week.start,
-                QualityAlert.created_at < week.end,
+            or 0
+        )
+        mail_errors = (
+            session.scalar(
+                select(func.count(func.distinct(QualityAlert.prospect_id))).where(
+                    QualityAlert.type == QualityAlertType.EMAIL_ERROR,
+                    QualityAlert.source.in_(EFFECTIVE_ALERT_SOURCES),
+                    QualityAlert.prospect_id.is_not(None),
+                    QualityAlert.created_at >= week.start,
+                    QualityAlert.created_at < week.end,
+                )
             )
-        ) or 0
+            or 0
+        )
         entries = dict(
             session.execute(
                 select(History.to_status, func.count(func.distinct(History.contact_tracking_id)))
@@ -157,17 +163,16 @@ def contact_events(session: Session, week: BusinessWeek) -> ContactWeekEvents:
                     ~home.restated(),
                 )
                 .group_by(History.to_status)
-            ).tuples().all()
+            )
+            .tuples()
+            .all()
         )
     return ContactWeekEvents(
         first_contacts=first_contacts,
         first_appointments=first_appointments,
         responses=responses,
         mail_errors_opened=mail_errors,
-        status_entries={
-            status.value: int(entries.get(status, 0))
-            for status in ENTRY_STATUSES
-        },
+        status_entries={status.value: int(entries.get(status, 0)) for status in ENTRY_STATUSES},
     )
 
 
@@ -208,7 +213,7 @@ class WeekPoint:
 class ConversionTotals:
     """Stock as of now. `contacted` / `with_appointment` give the RDV rate; the four `base_*`
     figures split every prospect of the base into exclusive categories (first match wins):
-    appointment, ignored (declined, or sequence finished unanswered), contacted, not contacted."""
+    appointment, ignored, contacted, not contacted."""
 
     contacted: int
     with_appointment: int  # contacted and `has_appointment()`
@@ -234,15 +239,24 @@ def weekly_series(session: Session, today: date, count: int = 12) -> WeeklySerie
     mondays = [current.monday - timedelta(weeks=back) for back in range(count - 1, -1, -1)]
     weeks = [BusinessWeek(monday) for monday in mondays]
     first, last = weeks[0], weeks[-1]
-    models = {"prospects": Prospect, "companies": Company, "warehouses": Warehouse}
+    models: dict[str, type[Prospect | Company | Warehouse]] = {
+        "prospects": Prospect,
+        "companies": Company,
+        "warehouses": Warehouse,
+    }
     with whole_base_plan(session):
         added = {
             key: session.execute(
-                select(*(
-                    func.count().filter(model.created_at >= week.start, model.created_at < week.end)
-                    for week in weeks
-                )).where(
-                    model.created_at >= first.start, model.created_at < last.end,
+                select(
+                    *(
+                        func.count().filter(
+                            model.created_at >= week.start, model.created_at < week.end
+                        )
+                        for week in weeks
+                    )
+                ).where(
+                    model.created_at >= first.start,
+                    model.created_at < last.end,
                     *home.listed(model),
                 )
             ).one()
@@ -258,12 +272,14 @@ def weekly_series(session: Session, today: date, count: int = 12) -> WeeklySerie
         }
         firsts = home.weekly_recorded_firsts_series(session, weeks)
         follow_ups = session.execute(
-            select(*(
-                func.count(func.distinct(ContactMessage.prospect_id)).filter(
-                    ContactMessage.sent_at >= week.start, ContactMessage.sent_at < week.end
+            select(
+                *(
+                    func.count(func.distinct(ContactMessage.prospect_id)).filter(
+                        ContactMessage.sent_at >= week.start, ContactMessage.sent_at < week.end
+                    )
+                    for week in weeks
                 )
-                for week in weeks
-            )).where(
+            ).where(
                 ContactMessage.status == ContactMessageStatus.SENT,
                 ContactMessage.rank >= 1,
                 ContactMessage.sent_source.in_(home.RECORDED_SEND_SOURCES),
@@ -272,12 +288,14 @@ def weekly_series(session: Session, today: date, count: int = 12) -> WeeklySerie
             )
         ).one()
         declined = session.execute(
-            select(*(
-                func.count(func.distinct(History.contact_tracking_id)).filter(
-                    History.changed_at >= week.start, History.changed_at < week.end
+            select(
+                *(
+                    func.count(func.distinct(History.contact_tracking_id)).filter(
+                        History.changed_at >= week.start, History.changed_at < week.end
+                    )
+                    for week in weeks
                 )
-                for week in weeks
-            )).where(
+            ).where(
                 History.to_status.in_(
                     (TrackingHistoryStatus.NOT_INTERESTED, TrackingHistoryStatus.IGNORED)
                 ),
@@ -289,10 +307,7 @@ def weekly_series(session: Session, today: date, count: int = 12) -> WeeklySerie
         # Prospects without a tracking row make these predicates NULL: coalesce so `~` stays exact.
         is_appointment = func.coalesce(has_appointment(), false())
         is_ignored = func.coalesce(
-            or_(
-                ContactTracking.status.in_((S.NOT_INTERESTED, S.IGNORED)),
-                and_(in_sequence(), finished_sql()),
-            ),
+            ContactTracking.status.in_((S.NOT_INTERESTED, S.IGNORED, S.DISQUALIFIED)),
             false(),
         )
         is_contacted = func.coalesce(contacted_sql(), false())

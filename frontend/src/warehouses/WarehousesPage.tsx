@@ -3,7 +3,8 @@ import { StatusBadge } from '../ui/Badge'
 import { useState } from 'react'
 import { useWarehousePeople, useWarehouseWrites, type Warehouse, type WarehouseContact, type WarehousePerson } from '../api/warehouses'
 import { Button } from '../ui/Button'
-import { BuildingIcon, ChevronDownIcon, MapPinIcon, PencilIcon, SpinnerIcon, WarehouseIcon } from '../ui/icons'
+import { BuildingIcon, ChevronDownIcon, MapPinIcon, PencilIcon, SpinnerIcon, TrashIcon, WarehouseIcon } from '../ui/icons'
+import { DeleteWarehouseDialog } from './DeleteWarehouseDialog'
 import { useRowMenu } from '../ui/RowMenu'
 import { PageHeader } from '../ui/PageHeader'
 import { warehouseError } from './WarehouseEditor'
@@ -37,6 +38,7 @@ function LinkedIn({ url }: { url: string | null }) {
 }
 
 export function WarehouseRow({ warehouse, onEdit, onlyToContact }: { warehouse: Warehouse; onEdit: () => void; onlyToContact: boolean }) {
+  const [deleting, setDeleting] = useState<Warehouse | null>(null)
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [baseline, setBaseline] = useState(warehouse)
@@ -54,6 +56,7 @@ export function WarehouseRow({ warehouse, onEdit, onlyToContact }: { warehouse: 
     () => [
       { id: 'edit', label: 'Modifier', icon: PencilIcon, onSelect: onEdit },
       { id: 'details', label: open ? 'Masquer les détails' : 'Afficher les détails', icon: ChevronDownIcon, onSelect: () => { setOpen(!open) } },
+      { id: 'delete', label: 'Supprimer', icon: TrashIcon, danger: true, onSelect: () => { setDeleting(warehouse) } },
     ],
   )
   const changed = baseline.contacts.some((contact, index) => (contact.to_contact ?? false) !== selection[index])
@@ -124,6 +127,7 @@ export function WarehouseRow({ warehouse, onEdit, onlyToContact }: { warehouse: 
       {warehouse.source_reference && <p className="warehouse-source">Source : {warehouse.source_reference}</p>}
     </div>
     {rowMenu.menu}
+    {deleting && <DeleteWarehouseDialog warehouse={deleting} onClose={() => { setDeleting(null) }} onDeleted={() => { setDeleting(null) }} />}
   </article>
 }
 

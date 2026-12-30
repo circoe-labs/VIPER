@@ -45,7 +45,7 @@ describe('LoginPage', () => {
     expect(emailField()).toHaveAttribute('aria-invalid', 'true')
     expect(emailField()).toHaveFocus()
     // Only the sign-in methods were asked for, never a sign-in.
-    expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContainEqual(expect.stringContaining('/auth/login'))
+    expect(fetchMock.mock.calls.map(([url]) => url)).not.toContainEqual(expect.stringContaining('/auth/login'))
   })
 
   it('offers Infomaniak alone once the server says it replaced the password', async () => {

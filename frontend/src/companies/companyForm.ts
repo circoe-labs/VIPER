@@ -25,6 +25,7 @@ export interface CompanyDraft {
   siren: string
   website_url: string
   email_domain: string
+  naf_code: string
   size_label: string
   company_kind: CompanyKind | null
   commercial_segment_id: string | null
@@ -65,6 +66,7 @@ export function emptyDraft(): CompanyDraft {
     siren: '',
     website_url: '',
     email_domain: '',
+    naf_code: '',
     size_label: '',
     company_kind: null,
     commercial_segment_id: null,
@@ -100,6 +102,7 @@ export function draftFromCompany(company: Company): CompanyDraft {
     siren: formatSiren(company.siren ?? ''),
     website_url: company.website_url ?? '',
     email_domain: company.email_domain ?? '',
+    naf_code: company.naf_code ?? '',
     size_label: company.size_label ?? '',
     company_kind: company.company_kind,
     commercial_segment_id: company.commercial_segment?.id ?? null,
@@ -143,6 +146,7 @@ export function toInput(draft: CompanyDraft): CompanyInput {
     siren: digitsOf(draft.siren) || null,
     website_url: draft.website_url.trim() || null,
     email_domain: draft.email_domain.trim() || null,
+    naf_code: line(draft.naf_code),
     size_label: line(draft.size_label),
     company_kind: draft.company_kind,
     commercial_segment_id: draft.commercial_segment_id,
@@ -269,6 +273,9 @@ export function validate(draft: CompanyDraft, baseline: CompanyDraft): Validatio
 
   set(errors, 'display_name', line(draft.display_name) ? tooLong(draft.display_name, LIMITS.display_name) : 'Saisissez le nom de l’entreprise.')
   set(errors, 'legal_name', tooLong(draft.legal_name, LIMITS.legal_name))
+  if (draft.naf_code.trim() && !/^[0-9]{2}[.]?[0-9]{2}[a-z]$/i.test(draft.naf_code.trim())) {
+    errors.naf_code = 'Utilisez un code à quatre chiffres et une lettre, par exemple 52.29B.'
+  }
   set(errors, 'size_label', tooLong(draft.size_label, LIMITS.size_label))
 
   const siren = digitsOf(draft.siren)

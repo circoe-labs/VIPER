@@ -1,4 +1,4 @@
-// What the Contact page shows lives in the URL (`/contact?view=follow_ups&q=…&prospect=…`), like Prospection's criteria.ts:
+// What the Contact page shows lives in the URL (`/contact?view=contacted&q=…&prospect=…`), like Prospection's criteria.ts:
 // refresh, Back and deep links restore it. Defaults are omitted. `view` names the commercial list (commercialModel.ts);
 // the former `section=CONTACTES` still opens the « contacted » list, so old bookmarks keep working.
 import { CONTACTED, type ContactListCriteria } from '../api/contact'
@@ -6,10 +6,8 @@ import { TRACKING_STATUSES } from '../api/prospection'
 import { CONTACT_VIEWS, type ContactViewKey } from './commercialModel'
 
 export interface ContactView {
-  // The commercial list shown (and given back when the workbench closes); null = the page default (`to_contact`).
+  // The commercial list shown (and given back when the workbench closes); null = the sent journal.
   view: ContactViewKey | null
-  // ISO week (`2026-W42`) of the « to contact » list; null = this week, overdue included.
-  week: string | null
   q: string
   status: string | null
   company: string | null
@@ -22,7 +20,7 @@ export interface ContactView {
 export const VALIDATION_BOXES = ['validated', 'uncertain', 'todo', 'ignored'] as const
 export type ValidationBox = (typeof VALIDATION_BOXES)[number]
 
-export const DEFAULT_VIEW: ContactView = { view: null, week: null, q: '', status: null, company: null, validation: null, prospect: null }
+export const DEFAULT_VIEW: ContactView = { view: null, q: '', status: null, company: null, validation: null, prospect: null }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -30,17 +28,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export function parseView(params: URLSearchParams): ContactView {
   const asked = params.get('view')
   const legacy = params.get('section')?.toUpperCase() === CONTACTED ? 'contacted' : null
-  const week = params.get('week')
   const prospect = params.get('prospect')
   const company = params.get('company')
   const status = params.get('status')
-  const validStatus = status !== null && (
-    TRACKING_STATUSES.some((value) => status === `state:${value}`) ||
-    /^level:(contact_pending|contact_sent|r1_sent|finished)$/.test(status)
-  )
+  const validStatus = TRACKING_STATUSES.some((value) => status === `state:${value}`)
   return {
     view: CONTACT_VIEWS.find((key) => key === asked) ?? legacy,
-    week: week !== null && /^\d{4}-W\d{2}$/.test(week) ? week : null,
     q: params.get('q') ?? '',
     status: validStatus ? status : null,
     company: company === 'none' || (company !== null && UUID.test(company)) ? company : null,

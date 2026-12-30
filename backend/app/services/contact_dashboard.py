@@ -47,7 +47,7 @@ the dashboard equals the total of the list opened with the same criteria (same S
 """
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import Any, Literal
@@ -93,6 +93,12 @@ from app.services.contact_sequences import (
     next_step_scheduled_sql,
     sent_count_sql,
 )
+from app.services.contact_status import (
+    CONTACT_DATES,
+    contact_status_sql,
+    contacted_sql,
+    to_contact_sql,
+)
 from app.services.contact_workflow import IsoWeek
 from app.services.email_identity import Doubt
 from app.services.prospection.query import (
@@ -131,6 +137,7 @@ class ContactCategory(StrEnum):
     # `appointment_obtained`); not counted beside the planning.
     COHORT = "cohort"
     CONTACTED = "contacted"
+    TO_CONTACT = "to_contact"
 
 
 CATEGORY_LABELS: dict[ContactCategory, str] = {
@@ -146,7 +153,8 @@ CATEGORY_LABELS: dict[ContactCategory, str] = {
     ContactCategory.IGNORED: "Ignoré",
     ContactCategory.SET_ASIDE: "Écartés",
     ContactCategory.COHORT: "Cohorte (hors RDV pris)",
-    ContactCategory.CONTACTED: "Prospects contactés",
+    ContactCategory.CONTACTED: "Déjà contacté",
+    ContactCategory.TO_CONTACT: "À contacter",
 }
 # The categories counted beside the planning (`to_send` is counted per rank).
 COUNTED_CATEGORIES = tuple(
@@ -238,7 +246,7 @@ class ContactFilters:
     sort: ContactSort = ContactSort.DUE
     tracking_status: ContactTrackingStatus | None = None
     company: uuid.UUID | Literal["none"] | None = None
-    # The prospect's validation box (Prospection's « Emploi validé », « Incertains », « À vérifier », « Mis de côté »).
+    # The prospect validation box, as on the Prospection page.
     verification_box: Literal["validated", "uncertain", "todo", "ignored"] | None = None
 
 
@@ -368,6 +376,7 @@ class ContactRow:
     activity_status: ActivityStatus
     contactability_status: ContactabilityStatus
     tracking_status: ContactTrackingStatus
+    contact_status: str
     cohort_id: uuid.UUID | None
     cohort_code: str | None
     cohort_starts_on: date | None
@@ -425,15 +434,6 @@ def in_scope() -> ColumnElement[bool]:
     """A current sequence, tracking, effective email error or a recorded historical send."""
     return or_(
         has_cohort_sql(), ContactTracking.id.is_not(None), email_error_sql(), contacted_sql()
-    )
-
-
-def contacted_sql() -> ColumnElement[bool]:
-    """Already contacted, regardless of the current cohort, sequence or commercial state."""
-    return Prospect.id.in_(
-        select(ContactMessage.prospect_id)
-        .where(ContactMessage.status == ContactMessageStatus.SENT)
-        .distinct()
     )
 
 
@@ -500,6 +500,8 @@ def set_aside_sql(invalid_mail: ColumnElement[bool] | None = None) -> ColumnElem
 
 def category_condition(category: ContactCategory, window: PlanningWeek) -> ColumnElement[bool]:
     match category:
+        case ContactCategory.TO_CONTACT:
+            return to_contact_sql()
         case ContactCategory.CONTACTED:
             return contacted_sql()
         case ContactCategory.TO_SEND:
@@ -547,7 +549,13 @@ def _cohort_condition(cohort: uuid.UUID | str | None) -> list[ColumnElement[bool
 
 def scope_conditions(filters: ContactFilters) -> list[ColumnElement[bool]]:
     """The page's scope under `cohort` and `q` (dashboard and lists)."""
-    conditions = [in_scope(), *_cohort_condition(filters.cohort)]
+    conditions = _cohort_condition(filters.cohort)
+    if filters.category not in (
+        ContactCategory.TO_CONTACT,
+        ContactCategory.SET_ASIDE,
+        ContactCategory.IGNORED,
+    ):
+        conditions.append(in_scope())
     if filters.tracking_status is not None:
         conditions.append(
             func.coalesce(ContactTracking.status, S.NEUTRAL.value) == filters.tracking_status
@@ -615,7 +623,7 @@ def _derived(filters: ContactFilters, window: PlanningWeek) -> Any:
             )
         )
         .outerjoin(invalid, invalid.c.prospect_id == Prospect.id)
-        .where(*scope_conditions(filters))
+        .where(*scope_conditions(replace(filters, category=ContactCategory.TO_CONTACT)))
     )
     return statement.subquery("planning")
 
@@ -694,6 +702,9 @@ def dashboard(
         cohort_rows = session.execute(per_cohort).tuples().all()
         upcoming_rows = session.execute(upcoming).tuples().all()
         week_rows = session.execute(weeks).tuples().all()
+        # The cohort summaries also aggregate the entire message table. They need the
+        # same protection from nested loops when VACUUM reports zero rows (ADR-0019).
+        cohorts = _cohort_summaries(session, list(cohort_rows), keys, list(upcoming_rows))
     return ContactDashboard(
         today=clock.today,
         current_week=clock.current_week.label,
@@ -723,7 +734,7 @@ def dashboard(
             CategoryCount(category, CATEGORY_LABELS[category], total[category.value])
             for category in COUNTED_CATEGORIES
         ],
-        cohorts=_cohort_summaries(session, list(cohort_rows), keys, list(upcoming_rows)),
+        cohorts=cohorts,
         weeks=[_week_option(label, count) for label, count in week_rows],
     )
 
@@ -870,15 +881,7 @@ def _page_statement(window: PlanningWeek) -> Select[Any]:
         .correlate(Prospect)
         .scalar_subquery()
     )
-    last_send = (
-        select(func.max(ContactMessage.sent_at))
-        .where(
-            ContactMessage.prospect_id == Prospect.id,
-            ContactMessage.status == ContactMessageStatus.SENT,
-        )
-        .correlate(Prospect)
-        .scalar_subquery()
-    )
+    last_send = CONTACT_DATES.c.sent_at
     return join_segment_sources(
         select(
             Prospect,
@@ -902,6 +905,7 @@ def _page_statement(window: PlanningWeek) -> Select[Any]:
             func.greatest(last_send, ContactTracking.response_received_at),
             last_send,
             eligibility.block_sql(),
+            contact_status_sql(),
             ContactSequence.id,
         )
     ).outerjoin(Role, Role.id == Prospect.role_id)
@@ -996,6 +1000,7 @@ def list_contacts(
         last_contact_at,
         last_email_sent_at,
         block,
+        contact_status,
         sequence_id,
     ) in rows:
         own = messages.get(sequence_id, []) if sequence_id else []
@@ -1022,6 +1027,7 @@ def list_contacts(
                 block=block,
                 identity_doubt=doubts.get(prospect.id),
                 tracking_status=state or S.NEUTRAL,
+                contact_status=contact_status,
                 cohort_id=cohort_id,
                 cohort_code=cohort_code,
                 cohort_starts_on=cohort_starts_on,

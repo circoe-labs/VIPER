@@ -217,6 +217,7 @@ def test_default_commit_creates_normalized_entities_with_provenance(
 def test_defaults_apply_only_exact_matches_and_never_invent(
     db_session: Session, ids: dict[str, uuid.UUID]
 ) -> None:
+    initial_categories = count(db_session, ActivityCategory)
     file = upload()
     review = review_of(db_session, file)
 
@@ -239,9 +240,11 @@ def test_defaults_apply_only_exact_matches_and_never_invent(
     assert claire.activity_status is ActivityStatus.UNKNOWN  # `retraité` only suggests it
     messagerie = db_session.get(Company, claire.company_id)
     assert messagerie is not None and messagerie.commercial_segment_id is None
-    assert messagerie.activity_categories == []
+    # Migration 0068 seeds the exact second token. The unknown first token stays unmapped.
+    assert [category.label for category in messagerie.activity_categories] == ["Transporteur"]
     assert person(db_session, "Marc", "Démo").role_id is None  # unknown role left unclassified
-    assert count(db_session, Role) == 3 and count(db_session, ActivityCategory) == 2
+    assert count(db_session, Role) == 3
+    assert count(db_session, ActivityCategory) == initial_categories
 
 
 def test_historical_stages_and_address_become_tracking_and_establishment(

@@ -64,7 +64,12 @@ export function companyRefusal(error: unknown): CompanyRefusal {
     }
     case 'invalid':
       return { field, message: invalidMessage(field ?? '', refusal.reason) }
+    case 'warehouse_attached':
+      return { field: null, message: 'Un entrepôt dépend de ce bâtiment. Détachez-le depuis sa fiche avant la suppression.' }
     case 'in_use': {
+      if (refusal.usage?.agent_threads) {
+        return { field: null, message: 'Cette entreprise a un historique de mission. Archivez-la pour la retirer des listes.' }
+      }
       const count = refusal.usage?.prospects ?? 0
       return {
         field: null,

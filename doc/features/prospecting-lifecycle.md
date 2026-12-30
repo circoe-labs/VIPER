@@ -49,6 +49,23 @@ opposition, une exclusion, une archive ni un départ.
 - Rien n'est supprimé : `prospecting_holds` garde qui a retiré et réintégré, quand et pourquoi ; l'historique des
   fiches le montre.
 
+## Suppression définitive
+
+Le retrait conserve la fiche. La suppression demande une confirmation distincte. Les services
+de l'éditeur et les contrôles de l'explorateur protègent les fiches liées et l'historique.
+
+- Un prospect en opposition ou lié à un envoi effectué ou incertain reste protégé. Utiliser
+  le retrait pour arrêter la prospection. La suppression retire coordonnées, notes, liens
+  et messages non envoyés de la personne.
+- Avant de supprimer une société, réaffecter ses prospects et détacher ses entrepôts. Ses
+  établissements disparaîtront avec elle. Les conversations liées restent protégées.
+- Supprimer un entrepôt détache les liens et conserve le bâtiment, la société et les prospects.
+  La présence de courriers entrepôt bloque la suppression. La migration 0069 indexe cette
+  vérification et uniformise l'horodatage des entrepôts pour le contrôle de version.
+
+Le connecteur interactif réutilise ces services après aperçu et confirmation avec le droit
+`records.delete` (voir [serveur MCP](../architecture/mcp-server.md), §3.14).
+
 ## Interface
 
 - Fiche prospect : bouton « Statut », menu « … » (« Changer de statut… », « Archiver… »), bandeau quand la personne

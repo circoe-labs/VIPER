@@ -8,6 +8,7 @@ and a person see the same labels and the same verification states.
 Nothing here writes. Contract: `doc/architecture/mcp-server.md` §3.2.
 """
 
+import hashlib
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -85,6 +86,9 @@ def _company_detail(company: companies.CompanyDetail) -> dict[str, Any]:
     """
     return {
         "id": str(company.id),
+        "version": company_version(company),
+        "naf_code": company.naf_code,
+        "company_kind": _value(company.company_kind),
         "display_name": company.display_name,
         "legal_name": company.legal_name,
         "siren": company.siren,
@@ -120,6 +124,18 @@ def _company_detail(company: companies.CompanyDetail) -> dict[str, Any]:
         "created_at": _iso(company.created_at),
         "updated_at": _iso(company.updated_at),
     }
+
+
+def company_version(company: companies.CompanyDetail) -> str:
+    """Include child objects, which can change without touching the parent timestamp."""
+    snapshot = (
+        company.id,
+        company.updated_at.isoformat(),
+        company.activity_categories,
+        company.establishments,
+        company.prospect_count,
+    )
+    return hashlib.sha256(repr(snapshot).encode()).hexdigest()[:32]
 
 
 def list_companies(
@@ -272,6 +288,7 @@ def get_prospect(session: Session, prospect_id: uuid.UUID, settings: Settings) -
     return {
         "id": str(view.id),
         "version": view.version,
+        "contact_status": view.contact_status,
         "civility": _value(view.civility),
         "first_name": view.first_name,
         "last_name": view.last_name,
@@ -286,9 +303,7 @@ def get_prospect(session: Session, prospect_id: uuid.UUID, settings: Settings) -
             if view.company
             else None
         ),
-        "role": (
-            {"id": str(view.role.id), "label": view.role.label} if view.role else None
-        ),
+        "role": ({"id": str(view.role.id), "label": view.role.label} if view.role else None),
         "exact_job_title": view.exact_job_title,
         "activity_status": _value(view.activity_status),
         "employment_verified_at": _iso(view.employment_verified_at),
@@ -306,6 +321,7 @@ def get_prospect(session: Session, prospect_id: uuid.UUID, settings: Settings) -
         ),
         "emails": [
             {
+                "id": str(email.id),
                 "address": email.address,
                 "is_primary": email.is_primary,
                 "is_active": email.is_active,
@@ -315,6 +331,7 @@ def get_prospect(session: Session, prospect_id: uuid.UUID, settings: Settings) -
         ],
         "phones": [
             {
+                "id": str(phone.id),
                 "number": phone.number,
                 "type": _value(phone.type),
                 "is_primary": phone.is_primary,

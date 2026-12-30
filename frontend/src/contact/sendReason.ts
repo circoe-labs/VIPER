@@ -16,7 +16,7 @@ const REASONS: Record<string, string> = {
   unscheduled_by_person: 'déprogrammé à la main',
   edited: 'message modifié : à revalider et reprogrammer',
   cancelled: 'message annulé',
-  sequence_limit: 'trois e-mails au plus (Contact, R1, R2)',
+  sequence_limit: 'groupe de messages complet',
   not_validated: 'message non validé',
   contacted_in_contact: 'la personne a déjà été contactée : la suite se fait dans Contact',
   confirmed_not_sent: 'vérifié : le mail n’est pas parti',

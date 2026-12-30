@@ -36,6 +36,7 @@ function stubSearch(reply: (q: string) => SearchReply) {
     }
     if (url.pathname === '/api/health') return Promise.resolve(json(200, { status: 'ok', database: 'ok' }))
     // The page under the search (Contact), empty.
+    if (url.pathname === '/api/contact/sent') return Promise.resolve(json(200, { items: [], total: 0, periods: [] }))
     if (url.pathname === '/api/contact/overview') return Promise.resolve(json(200, contactOverview()))
     if (url.pathname === '/api/contact/dashboard') return Promise.resolve(json(200, contactDashboard()))
     if (url.pathname === '/api/contact/scheduling') return Promise.resolve(json(200, contactScheduling()))

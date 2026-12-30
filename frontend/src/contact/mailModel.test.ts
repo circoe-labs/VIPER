@@ -121,13 +121,13 @@ describe('status wording', () => {
     expect(cancelReasonLabel('prospect_state:inconnu')).toBeNull()
   })
 
-  it('reminds, without blocking, that R1 may leave before Contact', () => {
+  it('reminds, without blocking, that Relance manuelle may leave before Contact', () => {
     expect(orderWarning('contact', sequence({}), null)).toBeNull()
-    expect(orderWarning('r1', sequence({}), null)).toBe('Le message Contact n’existe pas encore : vérifiez que R1 ne partira pas avant lui.')
+    expect(orderWarning('r1', sequence({}), null)).toBe('Le message Contact n’existe pas encore : vérifiez que Relance manuelle ne partira pas avant lui.')
     expect(orderWarning('r1', sequence({ contact: message('contact', 'draft') }), null)).toContain('est « Brouillon »')
     expect(orderWarning('r1', sequence({ contact: message('contact', 'sent') }), null)).toBeNull()
     const later = message('r1', 'scheduled', { scheduled_at: '2026-10-10T08:00:00Z' })
-    expect(orderWarning('r2', sequence({ r1: later }), new Date('2026-10-09T08:00:00Z'))).toContain('R2 partirait avant lui')
+    expect(orderWarning('r2', sequence({ r1: later }), new Date('2026-10-09T08:00:00Z'))).toContain('Relance manuelle partirait avant lui')
     expect(orderWarning('r2', sequence({ r1: later }), new Date('2026-10-12T08:00:00Z'))).toBeNull()
   })
 })

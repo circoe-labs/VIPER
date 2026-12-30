@@ -19,6 +19,7 @@ export function fakeQueue(ids: string[], segment: Segment = 'never_verified') {
   const criteria: ProspectListCriteria = {
     q: '',
     services: [], send_stage: [], email_state: [], company_kind: [], commercial_segment: [], activity_category: [], department: [], verification_box: [],
+    region: [], city: [], postal_code: [], job_title: [], contact_status: [],
     role: [],
     activity: [],
     referent: [],

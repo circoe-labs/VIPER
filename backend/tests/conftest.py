@@ -130,20 +130,29 @@ def pilot_user(session_factory: sessionmaker[Session]) -> User:
 
 
 @pytest.fixture
+def signed_in_browser(app: FastAPI) -> Iterator[TestClient]:
+    # Start VIPER *before* inserting the test login, as for anonymous_client.
+    # Otherwise the startup member backfill adds a company, a prospect and an
+    # opposition to every test dataset, even a test of the empty directory.
+    # Keep a separate cookie jar for tests using both clients.
+    with TestClient(app, base_url=TEST_BASE_URL) as browser:
+        yield browser
+
+
+@pytest.fixture
 def client(
-    app: FastAPI, session_factory: sessionmaker[Session], pilot_user: User
-) -> Iterator[TestClient]:
+    app: FastAPI,
+    signed_in_browser: TestClient,
+    session_factory: sessionmaker[Session],
+    pilot_user: User,
+) -> TestClient:
     """API client signed in as `pilot_user`: session cookie plus the CSRF header on every call."""
     with unit_of_work(session_factory) as session:
         policy = SessionPolicy.from_settings(app.state.settings)
         token = open_session(session, pilot_user, policy).token
-    with TestClient(
-        app,
-        base_url=TEST_BASE_URL,
-        cookies={SESSION_COOKIE: token},
-        headers={CSRF_HEADER: csrf_token(token)},
-    ) as test_client:
-        yield test_client
+    signed_in_browser.cookies.set(SESSION_COOKIE, token)
+    signed_in_browser.headers[CSRF_HEADER] = csrf_token(token)
+    return signed_in_browser
 
 
 # --- CIRCOE Toolbox (S6/S7): the app against the local fake Toolbox, never a real one (P6) --------

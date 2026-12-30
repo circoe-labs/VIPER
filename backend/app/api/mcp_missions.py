@@ -95,13 +95,15 @@ def _inline(node: Any, defs: dict[str, Any]) -> Any:
     return node
 
 
-def _mission_schema() -> dict[str, Any]:
-    schema = mission_routes.MissionIn.model_json_schema()
+def inline_schema(schema: dict[str, Any], *, patch: bool = False) -> dict[str, Any]:
+    """Host-safe schema for both the mission and record tools."""
     inlined: dict[str, Any] = _inline(schema, schema.get("$defs", {}))
+    if patch:
+        inlined = _without_defaults(inlined)
     return inlined
 
 
-_MISSION_SCHEMA = _mission_schema()
+_MISSION_SCHEMA = inline_schema(mission_routes.MissionIn.model_json_schema())
 _MISSION_ID = {"type": "string", "format": "uuid"}
 
 

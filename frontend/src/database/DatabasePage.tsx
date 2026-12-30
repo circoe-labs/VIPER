@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useLocation, useParams, useSearchParams } from 'react-router'
 
-import { apiRequest } from '../api/client'
+import { ApiError, apiRequest } from '../api/client'
 import { useExplorerTables } from '../api/explorer'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
@@ -56,6 +56,12 @@ export function DatabasePage() {
         `Base de prospection réinitialisée : ${String(result.prospects_deleted)} prospect(s) supprimé(s), ${String(result.prospects_preserved_do_not_contact)} opposition(s) conservée(s).`,
       )
       window.location.reload()
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        window.alert('Réinitialisation bloquée pour conserver les envois Infomaniak du Suivi. Aucune fiche supprimée.')
+      } else {
+        window.alert('Réinitialisation non confirmée. Rechargez la base avant toute nouvelle tentative.')
+      }
     } finally {
       setResetting(false)
     }

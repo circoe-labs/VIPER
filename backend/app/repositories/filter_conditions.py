@@ -10,7 +10,7 @@ from typing import Literal
 
 from sqlalchemy import ColumnElement, SQLColumnExpression, case, exists, func, or_, select
 
-from app.models import Company, Establishment
+from app.models import Company, Establishment, Warehouse
 from app.models.companies import company_activity_categories
 
 # "No value" in a filter selection (no segment, no category, no role…).
@@ -41,12 +41,59 @@ def department_of(postal_code: SQLColumnExpression[str | None]) -> ColumnElement
     )
 
 
+# The codes are postal prefixes, as in department_of(). Corsica uses 20 for both departments.
+REGIONS = {
+    "Auvergne-Rhône-Alpes": "01 03 07 15 26 38 42 43 63 69 73 74",
+    "Bourgogne-Franche-Comté": "21 25 39 58 70 71 89 90",
+    "Bretagne": "22 29 35 56",
+    "Centre-Val de Loire": "18 28 36 37 41 45",
+    "Corse": "20",
+    "Grand Est": "08 10 51 52 54 55 57 67 68 88",
+    "Guadeloupe": "971",
+    "Guyane": "973",
+    "Hauts-de-France": "02 59 60 62 80",
+    "Île-de-France": "75 77 78 91 92 93 94 95",
+    "La Réunion": "974",
+    "Martinique": "972",
+    "Mayotte": "976",
+    "Normandie": "14 27 50 61 76",
+    "Nouvelle-Aquitaine": "16 17 19 23 24 33 40 47 64 79 86 87",
+    "Occitanie": "09 11 12 30 31 32 34 46 48 65 66 81 82",
+    "Pays de la Loire": "44 49 53 72 85",
+    "Provence-Alpes-Côte d’Azur": "04 05 06 13 83 84",
+}
+
+
+def location_conditions(
+    site: type[Establishment] | type[Warehouse],
+    departments: Sequence[str],
+    regions: Sequence[str],
+    cities: Sequence[str],
+    postal_codes: Sequence[str],
+) -> list[ColumnElement[bool]]:
+    """All restrictions must hold on the same site, including for multi-site companies."""
+    conditions: list[ColumnElement[bool]] = []
+    if regions:
+        codes = [code for name in regions for code in REGIONS.get(name, "").split()]
+        conditions.append(department_of(site.postal_code).in_(codes))
+    if departments:
+        conditions.append(department_of(site.postal_code).in_(departments))
+    if cities:
+        conditions.append(func.label_key(site.city).in_([func.label_key(city) for city in cities]))
+    if postal_codes:
+        conditions.append(func.btrim(site.postal_code).in_(postal_codes))
+    return conditions
+
+
 def company_conditions(
     *,
     kinds: Sequence[str] = (),
     segments: Sequence[uuid.UUID | str] = (),
     categories: Sequence[uuid.UUID | str] = (),
     departments: Sequence[str] = (),
+    regions: Sequence[str] = (),
+    cities: Sequence[str] = (),
+    postal_codes: Sequence[str] = (),
     services: Sequence[str] = (),
 ) -> list[ColumnElement[bool]]:
     """Filters on `Company` rows (or on a person's outer-joined company)."""
@@ -69,14 +116,10 @@ def company_conditions(
         if NONE in categories:
             choices.append(~exists().where(link.company_id == Company.id))
         conditions.append(or_(*choices))
-    if departments:
-        # Any of the company's sites is in one of the departments.
+    locations = location_conditions(Establishment, departments, regions, cities, postal_codes)
+    if locations:
         conditions.append(
-            Company.id.in_(
-                select(Establishment.company_id)
-                .where(department_of(Establishment.postal_code).in_(departments))
-                .correlate(None)
-            )
+            Company.id.in_(select(Establishment.company_id).where(*locations).correlate(None))
         )
     if services:
         conditions.append(Company.proposed_services.overlap(list(services)))

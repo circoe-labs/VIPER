@@ -31,9 +31,11 @@ def version_rows(
     """`(kind, id, updated_at)` of the prospect and of every row the editor saves with it (e-mails,
     phones, contact tracking), read from the database without loading the ORM collections."""
     parts = [
-        select(literal("prospect"), Prospect.id, Prospect.updated_at).where(
-            Prospect.id == prospect_id
-        ),
+        select(
+            literal("prospect"),
+            Prospect.id,
+            func.greatest(Prospect.updated_at, Prospect.contact_override_at),
+        ).where(Prospect.id == prospect_id),
         select(literal("email"), Email.id, Email.updated_at).where(
             Email.prospect_id == prospect_id
         ),

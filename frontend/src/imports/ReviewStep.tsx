@@ -10,10 +10,8 @@ import {
   CheckCircleIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  ClockIcon,
   type IconComponent,
   MailIcon,
-  RefreshIcon,
   SpreadsheetIcon,
   UploadIcon,
 } from '../ui/icons'
@@ -25,7 +23,7 @@ import { ReimportWarning } from './ReimportWarning'
 import { resolveCount, ResolvePanel } from './ResolvePanel'
 import { RowsPanel } from './RowsPanel'
 
-export type StatusFilter = 'all' | RowCategory | 'blocking' | 'r1' | 'r2' | 'sent'
+export type StatusFilter = 'all' | RowCategory | 'blocking' | 'sent'
 
 export interface RowFilters {
   status: StatusFilter
@@ -71,9 +69,7 @@ const SPLIT: { status: RowCategory; label: string; tone: string }[] = [
 ]
 // The sending state of the cohort a row belongs to (same colours as the Home campaign pie), and the set-aside rows.
 const STATUS_TILES: { status: StatusFilter; label: string; tone: string; icon: IconComponent }[] = [
-  { status: 'r2', label: 'R2', tone: 'danger', icon: RefreshIcon },
-  { status: 'r1', label: 'R1', tone: 'warning', icon: ClockIcon },
-  { status: 'sent', label: 'Envoyés', tone: 'success', icon: MailIcon },
+  { status: 'sent', label: 'Déjà contacté', tone: 'info', icon: MailIcon },
   { status: 'ignored', label: CATEGORY_LABELS.ignored, tone: 'neutral', icon: BanIcon },
 ]
 
@@ -113,12 +109,9 @@ export function ReviewStep({ file, preview, decisions, reanalyzing, decide, onRe
     return counts
   }, [review, decisions])
   const marks = useMemo(() => {
-    const counts = { r1: 0, r2: 0, sent: 0 }
+    const counts = { sent: 0 }
     for (const row of review.preview.rows) {
-      const label = sendMark(row)?.label
-      if (label === 'R1') counts.r1 += 1
-      else if (label === 'R2') counts.r2 += 1
-      else if (label === 'Envoyé') counts.sent += 1
+      if (sendMark(row)?.tone === 'sent') counts.sent += 1
     }
     return counts
   }, [review])
@@ -159,7 +152,7 @@ export function ReviewStep({ file, preview, decisions, reanalyzing, decide, onRe
   function tileCount(status: StatusFilter): number {
     if (status === 'all') return summary.rows_total
     if (status === 'blocking') return issues.size
-    if (status === 'r1' || status === 'r2' || status === 'sent') return marks[status]
+    if (status === 'sent') return marks[status]
     return categories[status]
   }
 

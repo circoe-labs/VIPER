@@ -24,6 +24,10 @@ from tests.builders import add_prospect
 PUBLIC_ROUTES = {
     ("GET", "/api/health"),
     ("POST", "/api/auth/login"),
+    # Accounts without a session apply for access or recover their password.
+    ("POST", "/api/auth/signup"),
+    ("POST", "/api/auth/forgot-password"),
+    ("POST", "/api/auth/reset-password"),
     # Sign-in with Infomaniak: what the page offers, the redirect out and the way back.
     ("GET", "/api/auth/methods"),
     ("GET", "/api/auth/infomaniak"),

@@ -6,6 +6,7 @@ import { CurrentUserContext } from '../auth/currentUser'
 import { useCompanyEditor } from '../companies/CompanyEditorProvider'
 import { actorBadge } from '../history/format'
 import { HistoryTimeline } from '../history/HistoryTimeline'
+import { useElapsed } from '../lib/useElapsed'
 import { formatDay } from '../prospection/labels'
 import { Badge } from '../ui/Badge'
 import { Button, IconButton } from '../ui/Button'
@@ -160,7 +161,7 @@ export function HistorySection({ prospectId }: { prospectId: string }) {
 
 interface DeleteDialogProps {
   prospect: Prospect
-  busy: boolean
+  startedAt: number | null
   error: string | null
   onClose: () => void
   onConfirm: () => void
@@ -172,7 +173,9 @@ function plural(count: number, one: string, many: string): string {
 
 // Deleting is possible only without an opposition (the database refuses too): erasing it would let a later import
 // recreate the person as contactable. The dialog lists what goes with the person.
-export function DeleteProspectDialog({ prospect, busy, error, onClose, onConfirm }: DeleteDialogProps) {
+export function DeleteProspectDialog({ prospect, startedAt, error, onClose, onConfirm }: DeleteDialogProps) {
+  const busy = startedAt !== null
+  const seconds = useElapsed(startedAt)
   const blocked = prospect.contactability_status === 'do_not_contact'
   const parts = [
     prospect.emails.length > 0 && plural(prospect.emails.length, 'e-mail', 'e-mails'),
@@ -187,10 +190,10 @@ export function DeleteProspectDialog({ prospect, busy, error, onClose, onConfirm
       open
       size="sm"
       title={blocked ? 'Suppression impossible' : `Supprimer « ${name} » ?`}
-      onClose={onClose}
+      onClose={() => { if (!busy) onClose() }}
       footer={
         <>
-          <Button onClick={onClose}>{blocked ? 'Fermer' : 'Annuler'}</Button>
+          <Button onClick={onClose} disabled={busy}>{blocked ? 'Fermer' : 'Annuler'}</Button>
           {!blocked && (
             <Button variant="danger" loading={busy} onClick={onConfirm}>
               Supprimer définitivement
@@ -210,9 +213,11 @@ export function DeleteProspectDialog({ prospect, busy, error, onClose, onConfirm
             <p>
               {parts.length > 0 ? `Seront supprimés avec la fiche : ${parts.join(', ')}.` : 'La fiche sera supprimée.'}
             </p>
-            <p className="prospect-editor__muted">L’entreprise est conservée. La suppression reste tracée dans l’historique.</p>
+            <p>Les notes, liens et messages non envoyés seront supprimés. Les rendez-vous, les autres fiches et le journal d’audit seront conservés.</p>
+            <p className="prospect-editor__muted">Pour préserver les envois réels, une fiche avec un historique d’envoi peut seulement être archivée.</p>
           </>
         )}
+        {busy && <p role="status">Suppression en cours… {String(seconds)} s. Veuillez patienter.</p>}
         {error && (
           <p className="prospect-editor__status prospect-editor__status--error" role="alert">
             <AlertIcon size={16} />

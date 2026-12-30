@@ -14,7 +14,7 @@ from app.models.enums import ContactMessageStatus, VerificationStatus
 from app.services import audit, email_identity
 from app.services.email_identity import Name, Person, Reason, assess
 from app.services.errors import ActorNotAllowedError
-from tests.builders import FIXTURE_ACTOR
+from tests.builders import FIXTURE_ACTOR, OPERATOR, add_company, add_email, add_prospect
 from tests.test_contact_dispatch import DUE, Clock, dispatcher, row, scheduled, toolbox_of
 from tests.test_contact_messages_api import FUTURE, messages, ok, prospect_id, refused
 
@@ -260,3 +260,29 @@ def test_a_doubtful_verified_address_is_not_a_verified_email_for_the_file(
     path = f"{base}/email-identity"
     assert connected.post(path, json={"address": WRONG}).status_code == 204
     assert file_status() == (review, "E-mail vérifié", total, total)
+
+
+def test_base_and_targeted_doubts_retain_colleagues_holders_and_confirmations(
+    db_session: Session,
+) -> None:
+    company = add_company(db_session)
+    target = add_prospect(db_session, company, first_name="Luc", last_name="Martin")
+    # Two names yield the same spelling. A colleague need not have an e-mail on file.
+    first = add_prospect(db_session, company, first_name="Sarah", last_name="Durand")
+    add_prospect(db_session, company, first_name="Suzanne", last_name="Durand")
+    holder = add_prospect(db_session, first_name="Léa", last_name="Petit")
+    colleague = "sdurand@example.org"
+    shared = "box77@example.org"
+    add_email(db_session, target, colleague)
+    add_email(db_session, target, shared)
+    add_email(db_session, holder, shared)
+    targeted = email_identity.base_doubts(db_session, [target.id, holder.id])
+    assert targeted == email_identity.base_doubts(db_session)
+    assert targeted[target.id, colleague].other_id == first.id
+    assert targeted[target.id, shared].reason == Reason.SHARED
+    assert targeted[holder.id, shared].other_id == target.id
+    email_identity.confirm(db_session, OPERATOR, target.id, colleague)
+    remaining = email_identity.base_doubts(db_session)
+    assert remaining == email_identity.base_doubts(db_session, [target.id, holder.id])
+    assert (target.id, colleague) not in remaining
+    assert (target.id, shared) in remaining

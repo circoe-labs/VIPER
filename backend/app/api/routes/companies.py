@@ -19,7 +19,7 @@ from sqlalchemy import select
 from app.api.dependencies import CurrentActor, SessionDep
 from app.api.errors import business_errors
 from app.api.history import HistoryCursor, HistoryLimit, HistoryPageOut
-from app.api.query_types import Department, Many, OrNone
+from app.api.query_types import Department, LocationName, Many, OrNone
 from app.api.routes.lifecycle import LifecycleOut
 from app.models import Company
 from app.models.enums import (
@@ -114,6 +114,7 @@ class CompanyIn(BaseModel):
     siren: Line | None = None
     website_url: Line | None = None
     email_domain: Line | None = None
+    naf_code: Line | None = None
     size_label: Line | None = None
     company_kind: CompanyKind | None = None
     commercial_segment_id: uuid.UUID | None = None
@@ -177,6 +178,7 @@ class CompanyOut(BaseModel):
     siren: str | None
     website_url: str | None
     email_domain: str | None
+    naf_code: str | None
     size_label: str | None
     company_kind: CompanyKind | None
     commercial_segment: TaxonomyRefOut | None
@@ -246,6 +248,9 @@ def list_companies(
     commercial_segment: Many[uuid.UUID | OrNone] = None,
     activity_category: Many[uuid.UUID | OrNone] = None,
     department: Many[Department] = None,
+    region: Many[LocationName] = None,
+    city: Many[LocationName] = None,
+    postal_code: Many[LocationName] = None,
     services: Many[ServiceCode] = None,
     created_from: date | None = None,
     created_to: date | None = None,
@@ -271,6 +276,9 @@ def list_companies(
             segments=commercial_segment or (),
             categories=activity_category or (),
             departments=department or (),
+            regions=region or (),
+            cities=city or (),
+            postal_codes=postal_code or (),
             services=services or (),
             created_from=created_from,
             created_to=created_to,

@@ -16,7 +16,7 @@ import * as icons from '../ui/icons'
 import { PageHeader } from '../ui/PageHeader'
 import { Table } from '../ui/Table'
 import { MessageBadge } from '../contact/MessageBadge'
-import { CohortBadge, DueBadge, EmailErrorBadge, LevelBadge, StateBadge } from '../prospection/ContactBadges'
+import { CohortBadge, ContactStatusBadge, EmailErrorBadge, StateBadge } from '../prospection/ContactBadges'
 import { CounterCard, CounterGroup } from '../ui/CounterCards'
 import { Tabs } from '../ui/Tabs'
 import { MissionDonut } from '../missions/MissionDonut'
@@ -165,21 +165,19 @@ export function Showcase() {
           </div>
         </Card>
 
-        <Card title="Semaine de contact, niveau et état commercial">
+        <Card title="Statut de contact et état commercial">
           <div className="showcase__row">
             <CohortBadge code="S41" startsOn="2026-10-12" />
             <CohortBadge code="S0" />
             <CohortBadge code={null} />
-            {['contact_pending', 'contact_sent', 'r2_sent', 'finished'].map((level) => (
-              <LevelBadge key={level} level={level} />
-            ))}
+            <ContactStatusBadge status="to_contact" />
+            <ContactStatusBadge status="contacted" />
           </div>
           <div className="showcase__row">
             {TRACKING_STATUSES.map((status) => (
               <StateBadge key={status} status={status} />
             ))}
             <EmailErrorBadge />
-            <DueBadge />
           </div>
           <div className="showcase__row">
             {([null, 'draft', 'validated', 'scheduled', 'sent', 'cancelled'] as const).map((status) => (

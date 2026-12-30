@@ -362,6 +362,12 @@ FIELDS: dict[str, dict[str, Field]] = {
         "exact_job_title": Field("Intitulé exact", "Intitulé exact modifié"),
         "activity_status": Field("Activité", "Activité modifiée", _choice(ACTIVITIES)),
         "employment_verified_at": Field("Emploi vérifié le", "Emploi vérifié", _moment),
+        "contact_override": Field(
+            "Statut de contact",
+            "Statut de contact modifié",
+            lambda value, _: "Déjà contacté" if value else "À contacter",
+        ),
+        "contact_override_at": Field("Décision du", "Statut de contact modifié", _moment),
         "contactability_status": Field(
             "Contactabilité", "Opposition modifiée", _choice(CONTACTABILITY)
         ),
@@ -445,6 +451,7 @@ FIELDS: dict[str, dict[str, Field]] = {
         "display_name": Field("Nom", "Nom de l’entreprise modifié"),
         "legal_name": Field("Raison sociale", "Raison sociale modifiée"),
         "siren": Field("SIREN", "SIREN modifié"),
+        "naf_code": Field("Code NAF / APE", "Code NAF / APE modifié"),
         "commercial_segment_id": Field(
             "Segment commercial", "Segment commercial modifié", _reference("segment")
         ),
@@ -478,6 +485,9 @@ FIELDS: dict[str, dict[str, Field]] = {
 # Columns deliberately not shown: the parent key (it is the subject), the import batch id (the
 # reference names the file) and the recorder snapshot (the entry's actor says who).
 NOT_SHOWN: dict[str, frozenset[str]] = {
+    # Internal account and tenant identifiers stay out of the commercial timeline.
+    "prospect": frozenset({"member_user_id"}),
+    "company": frozenset({"represents_organization_id"}),
     "email": frozenset({"prospect_id"}),
     "phone": frozenset({"prospect_id"}),
     "contact_tracking": frozenset({"prospect_id"}),

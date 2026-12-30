@@ -5,7 +5,7 @@ import type { ChannelVerification } from '../api/prospection'
 import type { Prospect } from '../api/prospects'
 import { LifecycleBadge } from '../lifecycle/LifecycleBadge'
 import { useLifecycleMenu } from '../lifecycle/useLifecycleMenu'
-import { CohortBadge, EmailErrorBadge, LevelBadge, StateBadge } from '../prospection/ContactBadges'
+import { CohortBadge, EmailErrorBadge, ContactStatusBadge, StateBadge } from '../prospection/ContactBadges'
 import { prospectionHref } from '../prospection/criteria'
 import { civilityLabel, formatPhone, personName, TO_VERIFY } from '../prospection/labels'
 import { EditorSection } from '../prospects/EditorSection'
@@ -45,7 +45,6 @@ export function ProspectSheet({ prospect, compact = false }: { prospect: Prospec
   const lifecycle = useLifecycleMenu()
   const civility = civilityLabel(prospect.civility)
   const contact = prospect.contact
-  const inCampaign = contact.cohort !== null && !contact.cohort.out_of_campaign
   const blocked = prospect.contactability_status === 'do_not_contact'
   const title = [prospect.role?.label, prospect.exact_job_title].filter(Boolean)
   const emails = prospect.emails.filter((email) => email.is_active)
@@ -93,7 +92,7 @@ export function ProspectSheet({ prospect, compact = false }: { prospect: Prospec
           {!compact && (
             <>
               <CohortBadge code={contact.cohort?.code ?? null} startsOn={contact.cohort?.starts_on ?? null} />
-              {inCampaign && <LevelBadge level={contact.level} />}
+              {!blocked && <ContactStatusBadge status={prospect.contact_status ?? 'to_contact'} />}
               <StateBadge status={prospect.tracking?.status ?? null} />
             </>
           )}

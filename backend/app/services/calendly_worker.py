@@ -39,8 +39,8 @@ class CalendlyWorker:
         self._stop = threading.Event()
         self._pass = threading.Lock()
         self._thread: threading.Thread | None = None
-        self.last_pass_at: datetime | None = None
-        self.last_code: str | None = None
+        # Publish one immutable snapshot after commit for the next Agenda refresh.
+        self.last_pass: tuple[datetime, SyncReport | str] | None = None
 
     def run_once(self) -> SyncReport | None:
         """One sync; None when one already runs. A Calendly failure is recorded, not raised."""
@@ -49,14 +49,16 @@ class CalendlyWorker:
         try:
             with audit.attributed_unit_of_work(self._session_factory, SYNC_ACTOR) as session:
                 report = sync_appointments(session, self._client)
-            self.last_code = None
+            self.last_pass = datetime.now(UTC), report
             return report
         except CalendlyError as error:
-            self.last_code = error.code
+            self.last_pass = datetime.now(UTC), error.code
             logger.warning("calendly.sync_failed code=%s", error.code)
             return None
+        except Exception:
+            self.last_pass = datetime.now(UTC), "calendly_sync_failed"
+            raise
         finally:
-            self.last_pass_at = datetime.now(UTC)
             self._pass.release()
 
     def _loop(self) -> None:

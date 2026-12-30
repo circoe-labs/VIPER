@@ -29,12 +29,15 @@ from sqlalchemy.orm import Session
 from app.models.enums import AgentMode, AgentProvider
 from app.models.mcp import McpToken
 from app.models.oauth import OAuthAuthorization
-from app.models.organizations import Organization, OrganizationRole
+from app.models.organizations import CIRCOE_ORGANIZATION_ID, Organization, OrganizationRole
 from app.models.users import User
 
 TASKS_WORK = "tasks.work"
 RECORDS_READ = "records.read"
 RECORDS_PROPOSE = "records.propose"
+RECORDS_WRITE = "records.write"
+RECORDS_DELETE = "records.delete"
+DIRECT_RECORDS = frozenset({RECORDS_WRITE, RECORDS_DELETE})
 DASHBOARD_READ = "dashboard.read"
 MISSIONS_READ = "missions.read"
 MISSIONS_WRITE = "missions.write"
@@ -50,6 +53,8 @@ CAPABILITIES: tuple[str, ...] = (
     TASKS_WORK,
     RECORDS_READ,
     RECORDS_PROPOSE,
+    RECORDS_WRITE,
+    RECORDS_DELETE,
     DASHBOARD_READ,
     MISSIONS_READ,
     MISSIONS_WRITE,
@@ -66,6 +71,8 @@ CAPABILITY_LABELS: dict[str, str] = {
     TASKS_WORK: "Traiter les tâches de mission (prendre, rendre, soumettre)",
     RECORDS_READ: "Lire les entreprises et les personnes",
     RECORDS_PROPOSE: "Proposer des mises à jour de fiches",
+    RECORDS_WRITE: "Créer et modifier directement les fiches et coordonnées",
+    RECORDS_DELETE: "Supprimer des fiches et coordonnées après confirmation",
     DASHBOARD_READ: "Lire le tableau de bord",
     MISSIONS_READ: "Lire les missions",
     MISSIONS_WRITE: "Créer et modifier des missions",
@@ -83,7 +90,8 @@ CAPABILITY_LABELS: dict[str, str] = {
 # (claude.ai, Claude Code) goes on claiming tasks.
 DEFAULT_CAPABILITIES: dict[AgentMode, tuple[str, ...]] = {
     AgentMode.WORKER: (TASKS_WORK, RECORDS_READ, RECORDS_PROPOSE),
-    AgentMode.INTERACTIVE: CAPABILITIES,
+    # Direct edits require a fresh, explicit opt-in, including for OAuth connectors.
+    AgentMode.INTERACTIVE: tuple(c for c in CAPABILITIES if c not in DIRECT_RECORDS),
     AgentMode.SCHEDULED: (
         TASKS_WORK,
         RECORDS_READ,
@@ -100,7 +108,7 @@ DEFAULT_CAPABILITIES: dict[AgentMode, tuple[str, ...]] = {
 ROLE_CAPABILITIES: dict[OrganizationRole, frozenset[str]] = {
     OrganizationRole.ADMIN: frozenset(CAPABILITIES),
     OrganizationRole.MANAGER: frozenset(CAPABILITIES),
-    OrganizationRole.MEMBER: frozenset(CAPABILITIES) - {MISSIONS_CANCEL},
+    OrganizationRole.MEMBER: frozenset(CAPABILITIES) - {MISSIONS_CANCEL} - DIRECT_RECORDS,
 }
 
 
@@ -197,6 +205,14 @@ def delegate_of(session: Session, record: McpToken) -> tuple[User | None, bool]:
 def grant_for(session: Session, record: McpToken) -> AgentGrant:
     delegate, orphaned = delegate_of(session, record)
     capabilities = frozenset() if orphaned else intersect(record.capabilities, delegate)
+    if (
+        delegate is None
+        or record.mode != AgentMode.INTERACTIVE
+        or record.organization_id != CIRCOE_ORGANIZATION_ID
+        or delegate.organization_id != record.organization_id
+        or RECORDS_READ not in capabilities
+    ):
+        capabilities -= DIRECT_RECORDS
     return AgentGrant(
         token=record,
         delegate=delegate,

@@ -19,23 +19,19 @@ interface ContactControlsProps {
   search: ReactNode
   // Statuses and companies the server offers (GET /contact/overview); empty while it loads.
   options: Pick<ContactOverview, 'statuses' | 'companies'> | undefined
-  // The « Semaine d’envoi » choice of the « À contacter » list, when it has one.
-  week: ReactNode
-  weekLabel: string | null
   onChange: (patch: Partial<ContactView>) => void
   onClear: () => void
 }
 
-// Contact's control bar: search, « Filtres » (contact status, prospect validation, company, send week) and the applied
+// Contact's control bar: search, « Filtres » (contact status, prospect validation, company) and the applied
 // filters as chips. Every criterion lives in the URL (criteria.ts).
-export function ContactControls({ view, search, options, week, weekLabel, onChange, onClear }: ContactControlsProps) {
+export function ContactControls({ view, search, options, onChange, onClear }: ContactControlsProps) {
   const statusLabel = options?.statuses.find((status) => status.value === view.status)?.label ?? view.status
   const companyLabel = view.company === 'none' ? 'Sans entreprise' : (options?.companies.find((company) => company.id === view.company)?.label ?? 'sélectionnée')
   const chips: ChipData[] = []
   if (view.status) chips.push({ id: 'status', label: `Statut : ${statusLabel ?? ''}`, onRemove: () => { onChange({ status: null }) } })
   if (view.validation) chips.push({ id: 'validation', label: VALIDATION_LABELS[view.validation], onRemove: () => { onChange({ validation: null }) } })
   if (view.company) chips.push({ id: 'company', label: `Entreprise : ${companyLabel}`, onRemove: () => { onChange({ company: null }) } })
-  if (view.week) chips.push({ id: 'week', label: `Semaine d’envoi : ${weekLabel ?? view.week}`, onRemove: () => { onChange({ week: null }) } })
 
   return (
     <div role="search" aria-label="Rechercher dans la liste">
@@ -58,14 +54,13 @@ export function ContactControls({ view, search, options, week, weekLabel, onChan
                 <div className="filters-menu__fields" role="group" aria-label="Statut de contact">
                   <SelectField label="Statut de contact" value={view.status ?? ''} onChange={(event) => { onChange({ status: event.target.value || null }) }}>
                     <option value="">Tous les statuts</option>
-                    {options?.statuses.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}
+                    {options?.statuses.filter(({ value }) => value.startsWith('state:')).map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}
                   </SelectField>
                   <SelectField label="Entreprise" value={view.company ?? ''} onChange={(event) => { onChange({ company: event.target.value || null }) }}>
                     <option value="">Toutes les entreprises</option>
                     <option value="none">Sans entreprise</option>
                     {options?.companies.map((option) => <option value={option.id} key={option.id}>{option.label}</option>)}
                   </SelectField>
-                  {week}
                 </div>
               </>
             )}

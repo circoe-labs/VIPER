@@ -224,6 +224,8 @@ EXPOSED_TABLES: Mapping[str, TablePolicy] = {
     # A company change goes through the company-change rule (I-13); opposition stays read-only.
     "prospects": TablePolicy(
         columns={
+            "contact_override": _fixed("Modifiez le statut depuis la fiche prospect."),
+            "contact_override_at": _fixed("Date de la dernière décision manuelle."),
             "contactability_status": OPPOSITION,
             "do_not_contact_at": OPPOSITION,
             "do_not_contact_reason": OPPOSITION,
@@ -244,6 +246,16 @@ EXPOSED_TABLES: Mapping[str, TablePolicy] = {
 # ORM tables deliberately kept out of the explorer, with the reason. Never exposed: they are not
 # listed, readable, exported, nor disclosed as foreign-key targets.
 UNEXPOSED_TABLES: Mapping[str, str] = {
+    "infomaniak_sends": "Mail shared only through Contact > Suivi.",
+    "warehouses": "Warehouse listings and building links are managed from Prospection.",
+    "warehouse_drafts": "Legacy dispatch history is modified through the warehouse service.",
+    "prospect_score_assessments": "Immutable assessments are read in the prospect editor.",
+    "mission_sources": "Source library managed through mission administration.",
+    "mission_source_links": "Source selection follows mission rules.",
+    "mission_category_sources": "Source defaults are managed per mission category.",
+    "mission_context_refs": "Mission context is managed by the mission service.",
+    "mission_evidence_citations": "Write-once references to accepted results.",
+    "mission_source_contributions": "Write-once counters of accepted source contributions.",
     "users": "Login accounts (ADR-0004): argon2 password hashes; managed only through app.cli.",
     "user_sessions": "Live sign-in sessions (ADR-0004): token hashes and account activity.",
     "agent_threads": "Fils d’analyse : ouverts et suivis depuis la page Agents, "

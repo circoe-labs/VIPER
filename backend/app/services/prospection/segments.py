@@ -32,7 +32,6 @@ from sqlalchemy.orm import aliased
 from app.core.business_time import BUSINESS_TIMEZONE, start_of_day
 from app.models import (
     Company,
-    ContactMessage,
     ContactTracking,
     ContactTrackingStatusHistory,
     Email,
@@ -42,21 +41,18 @@ from app.models import (
 from app.models.enums import (
     ActivityStatus,
     ContactabilityStatus,
-    ContactMessageStatus,
     ContactTrackingStatus,
     TrackingHistoryStatus,
     VerificationStatus,
 )
 from app.services import eligibility
 from app.services.contact_sequences import (
-    due_open_sql,
     email_error_sql,
-    finished_sql,
     join_sequence_sources,
     next_due_at_sql,
     next_step_scheduled_sql,
-    sent_count_sql,
 )
+from app.services.contact_status import CONTACT_DATES, contacted_sql, to_contact_sql
 
 # The prospect's primary e-mail (at most one: partial unique index; a primary is always active).
 primary_email = aliased(Email, name="primary_email")
@@ -173,6 +169,7 @@ def join_segment_sources[T: tuple[Any, ...]](statement: Select[T]) -> Select[T]:
     current sequence (cohort, sends)."""
     return join_sequence_sources(
         statement.select_from(Prospect)
+        .outerjoin(CONTACT_DATES, CONTACT_DATES.c.prospect_id == Prospect.id)
         .outerjoin(Company, Company.id == Prospect.company_id)
         .outerjoin(ContactTracking, ContactTracking.prospect_id == Prospect.id)
         .outerjoin(
@@ -242,28 +239,9 @@ def reachable() -> ColumnElement[bool]:
     )
 
 
-def any_send() -> ColumnElement[bool]:
-    """A message of the prospect was really sent, in any of its sequences."""
-    return exists().where(
-        ContactMessage.prospect_id == Prospect.id,
-        ContactMessage.status == ContactMessageStatus.SENT,
-    )
-
-
 def contacted() -> ColumnElement[bool]:
-    """A contact attempt happened: a message really sent (any sequence), an answer state, or a
-    response/appointment date. Never NULL."""
-    return or_(
-        any_send(),
-        and_(
-            ContactTracking.id.is_not(None),
-            or_(
-                ContactTracking.status.in_(RESPONDED_STAGES),
-                ContactTracking.response_received_at.is_not(None),
-                ContactTracking.appointment_at.is_not(None),
-            ),
-        ),
-    )
+    """The current contact decision, including confirmations across all sequences."""
+    return contacted_sql()
 
 
 def responded() -> ColumnElement[bool]:
@@ -431,20 +409,15 @@ def review_counts(context: SegmentContext) -> list[Label[int]]:
 
 
 def to_contact() -> ColumnElement[bool]:
-    """A first contact is planned: actionable, in a campaign cohort with an open sequence where
-    nothing was sent yet, nothing pausing it (state, « Erreur sur le mail »). A prospect without
-    cohort is not planned (not validated, D7)."""
-    return and_(actionable(), due_open_sql(), sent_count_sql() == 0)
+    """The same active pool as the Contact list, including people without a cohort."""
+    return to_contact_sql()
 
 
 def awaiting_answer() -> ColumnElement[bool]:
-    """Contacted in the current sequence (Contact or follow-ups sent), still `neutral`, no answer
-    recorded, the sequence not finished (« Relance terminée » waits for nothing more, like the
-    former `failure` verdict)."""
+    """An eligible contact without a recorded reply or appointment, irrespective of cohort."""
     return and_(
         actionable(),
-        sent_count_sql() > 0,
-        ~finished_sql(),
+        contacted_sql(),
         or_(ContactTracking.status.is_(None), ContactTracking.status == S.NEUTRAL),
         or_(ContactTracking.id.is_(None), ContactTracking.response_received_at.is_(None)),
         or_(ContactTracking.id.is_(None), ContactTracking.appointment_at.is_(None)),

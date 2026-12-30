@@ -69,7 +69,15 @@ export type CompanyKindFilter = (typeof COMPANY_KIND_FILTERS)[number]
 
 // The criteria taking several values: any of one criterion's values (OR), the criteria combined with AND. Each is
 // sent as a repeated parameter of its own name; an empty list does not filter.
+export const CONTACT_STATUSES = ['to_contact', 'contacted'] as const
+export type ContactStatus = (typeof CONTACT_STATUSES)[number]
+
 export const PROSPECT_LIST_FILTERS = [
+  'contact_status',
+  'region',
+  'job_title',
+  'city',
+  'postal_code',
   'services',
   'role',
   'activity',
@@ -108,6 +116,11 @@ export interface ProspectFilters {
   activity_category: string[]
   // French department numbers of one of the company's sites.
   department: string[]
+  region: string[]
+  job_title: string[]
+  city: string[]
+  postal_code: string[]
+  contact_status: ContactStatus[]
   q: string
   role: string[]
   activity: ActivityStatus[]
@@ -173,6 +186,7 @@ export interface ProspectRow {
   email_state: EmailState
   primary_phone: string | null
   primary_phone_type: 'mobile' | 'landline' | 'other' | null
+  contact_status?: ContactStatus
   tracking_status: TrackingStatus | null
   // The current cohort (`S39`, `S0`); null: not validated.
   cohort_code: string | null
@@ -243,8 +257,8 @@ function filterParams(filters: ProspectFilters): URLSearchParams {
 }
 
 export function filtersOf(criteria: Omit<ProspectListCriteria, 'sort'>): ProspectFilters {
-  const { q, role, activity, referent, tracking_status, cohort, company, import_batch, services, send_stage, email_state, company_kind, commercial_segment, activity_category, department, reachable, include_ignored, include_archived, identity_doubt, validated_only, verification_box, created_from, created_to } = criteria
-  return { q, role, activity, referent, tracking_status, cohort, company, import_batch, services, send_stage, email_state, company_kind, commercial_segment, activity_category, department, reachable, include_ignored, include_archived, identity_doubt, validated_only, verification_box, created_from, created_to }
+  const { q, role, activity, referent, tracking_status, cohort, company, import_batch, services, send_stage, email_state, company_kind, commercial_segment, activity_category, department, region, job_title, city, postal_code, contact_status, reachable, include_ignored, include_archived, identity_doubt, validated_only, verification_box, created_from, created_to } = criteria
+  return { q, role, activity, referent, tracking_status, cohort, company, import_batch, services, send_stage, email_state, company_kind, commercial_segment, activity_category, department, region, job_title, city, postal_code, contact_status, reachable, include_ignored, include_archived, identity_doubt, validated_only, verification_box, created_from, created_to }
 }
 
 // The filter panels' choices that only the data knows: every company, and the departments present.
@@ -252,6 +266,12 @@ export interface FilterOptions {
   companies: { id: string; label: string }[]
   company_departments: string[]
   warehouse_departments: string[]
+  regions: string[]
+  job_titles: string[]
+  company_cities: string[]
+  warehouse_cities: string[]
+  company_postal_codes: string[]
+  warehouse_postal_codes: string[]
 }
 
 export function useFilterOptions() {
@@ -276,11 +296,16 @@ export function useProspectionOverview() {
   })
 }
 
-function pagePath(criteria: ProspectListCriteria, page: number): `/${string}` {
+export function listParams(criteria: ProspectListCriteria) {
   const params = filterParams(criteria)
   params.set('segment', criteria.segment)
   for (const status of criteria.review) params.append('review', status)
   params.set('sort', criteria.sort)
+  return params
+}
+
+function pagePath(criteria: ProspectListCriteria, page: number): `/${string}` {
+  const params = listParams(criteria)
   params.set('limit', String(PROSPECT_PAGE_SIZE))
   params.set('offset', String((page - 1) * PROSPECT_PAGE_SIZE))
   return `/prospection/prospects?${params.toString()}`
